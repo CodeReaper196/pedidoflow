@@ -1,10 +1,12 @@
 'use strict';
 // PedidoFlow — produção — harness dos testes do servidor.
-// Banco dos testes: PostgreSQL REAL (esta máquina tem Postgres 16
-// instalado via apt, sem custo) quando TEST_DATABASE_URL aponta para
-// ele; caso contrário, cai para pg-mem (emulador em memória) e os
-// testes de RLS passam a ser apenas estáticos (ver migrations.test.js).
+// Banco dos testes: PostgreSQL REAL quando TEST_DATABASE_URL aponta
+// para ele (local ou um branch de teste no Neon, via driver HTTP);
+// caso contrário, cai para pg-mem (emulador em memória) e os testes
+// de RLS passam a ser apenas estáticos (ver migrations.test.js).
 // O modo usado é impresso no início de cada arquivo de teste.
+// ATENÇÃO: os testes apagam todos os dados do banco apontado
+// (cleanDatabase) — nunca aponte para o branch `production`.
 
 const fs = require('fs');
 const path = require('path');
@@ -41,7 +43,12 @@ async function applyMigrations(pool, { compat = false } = {}) {
 
 async function setupDatabase() {
   const { Pool } = require('pg');
-  const pool = new Pool({ connectionString: TEST_DATABASE_URL });
+  // URL do Neon (*.neon.tech): o driver HTTP do Neon (createPool já
+  // detecta e usa @neondatabase/serverless), porque o TCP direto na
+  // 5432 é bloqueado pelo proxy de egresso. URL local: `pg` normal.
+  const pool = TEST_DATABASE_URL.includes('neon.tech')
+    ? createPool(TEST_DATABASE_URL)
+    : new Pool({ connectionString: TEST_DATABASE_URL });
   try {
     await pool.query('SELECT 1');
     const v = await pool.query('SELECT version()');

@@ -8,7 +8,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Pool } = require('pg');
+const { createPool } = require('../src/db');
 const { startTestServer, stopTestServer, cleanDatabase, req, registerOwner, login, seedMenu, TEST_DATABASE_URL } = require('./helpers');
 
 let ctx;
@@ -102,7 +102,7 @@ test('RLS no banco: sem contexto de tenant, o papel da aplicação não vê linh
     console.log('[isolamento] RLS direto pulado: banco é pg-mem (ver migrations.test.js)');
     return;
   }
-  const pool = new Pool({ connectionString: TEST_DATABASE_URL });
+  const pool = createPool(TEST_DATABASE_URL);
   try {
     const client = await pool.connect();
     try {
