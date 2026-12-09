@@ -3,6 +3,7 @@
 // Uso: DATABASE_URL=postgres://... node server/index.js
 // Variáveis: ver server/.env.example e server/README.md.
 
+const path = require('path');
 const { createPool } = require('./src/db');
 const { createServer } = require('./src/app');
 
@@ -21,9 +22,12 @@ async function main() {
     waVerifyToken: process.env.WA_VERIFY_TOKEN || '',
     waAccessToken: process.env.WA_ACCESS_TOKEN || '',
     cookieSecure: process.env.COOKIE_SECURE === 'true',
+    // O cliente web de produção (web/) é servido na mesma origem
+    // da API, em /, /app.js, /styles.css e /config.js.
+    staticDir: path.join(__dirname, '..', 'web'),
   });
   server.listen(PORT, HOST, () => {
-    console.log(`[pedidoflow] API de produção ouvindo em http://${HOST}:${PORT}`);
+    console.log(`[pedidoflow] API + cliente web de produção ouvindo em http://${HOST}:${PORT}`);
   });
 }
 

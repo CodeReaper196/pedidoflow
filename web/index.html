@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PedidoFlow — Pedidos pelo WhatsApp para restaurantes</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topo">
+  <div>
+    <h1>PedidoFlow</h1>
+    <div class="sub">Pedidos pelo WhatsApp para restaurantes</div>
+  </div>
+  <div id="sessao" class="sub"></div>
+</header>
+<div class="banner"><strong>VERSÃO DE PRODUÇÃO</strong> — requer a API e o PostgreSQL do PedidoFlow. Os dados ficam no servidor e no banco, nunca no navegador. Sem contas de demonstração: crie sua conta ou peça acesso ao Super Admin.</div>
+<nav class="menu" id="menu" style="display:none"></nav>
+<main>
+  <div id="msg"></div>
+  <div id="view"><p class="muted">Carregando…</p></div>
+</main>
+<footer class="rodape">PedidoFlow — produção. Em caso de erro, a mensagem exibida é genérica; os detalhes ficam no log do servidor.</footer>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

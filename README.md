@@ -1,31 +1,65 @@
-# PedidoFlow — repositório local (MVP)
+# PedidoFlow — SaaS de pedidos para restaurantes via WhatsApp
 
-SaaS multi-tenant de pedidos para restaurantes via WhatsApp, em PT-BR e BRL.
-Custo até aqui: **R$ 0,00** — nenhuma conta criada, nenhum serviço pago ativado,
-nenhum pacote instalado (zero dependências externas).
+SaaS multi-tenant em PT-BR e BRL. Custo até aqui: **R$ 0,00** — nenhuma
+conta criada, nenhum serviço pago ativado.
 
 > Este repositório é o **código de domínio + integração WhatsApp + schema**.
 > O aplicativo navegável (dashboard, cardápio, pedidos, KDS, Super Admin e
 > simulador de WhatsApp) foi entregue como artefato hospedado dentro do Muse
 > (`pedidoflow`). Repositório: https://github.com/CodeReaper196/pedidoflow.
 
-## Como abrir o aplicativo (navegável, sem instalar nada)
+## Mapa do pacote de produção
 
-Basta abrir `public/index.html` no navegador, ou servir a pasta `public`
-com qualquer servidor estático, por exemplo:
+```
+pedidoflow/code/
+├── package.json          # Node 24, scripts test/build/start
+├── README.md             # este arquivo
+├── .gitignore
+├── server/               # API DE PRODUÇÃO (Node stdlib + pg, sem framework)
+│   ├── index.js          # entrypoint: API + cliente web na mesma origem
+│   ├── .env.example      # variáveis necessárias (nunca commitar .env)
+│   ├── README.md         # como rodar, endpoints, segurança, bloqueios
+│   ├── src/              # app.js (rotas), auth.js, crypto.js, db.js,
+│   │                     #   audit.js, validation.js
+│   └── tests/            # auth, isolation, orders, whatsapp, migrations
+│                         #   + e2e-two-owners (ponta a ponta, dois donos)
+├── web/                  # CLIENTE WEB DE PRODUÇÃO (sem dependências, sem CDN)
+│   ├── index.html        # login genérico, registro, painel, cardápio,
+│   ├── app.js            #   pedidos, clientes, pagamentos, KDS, config,
+│   ├── styles.css        #   WhatsApp, Super Admin, auditoria
+│   ├── config.js         # API_BASE_URL (padrão relativo '/api')
+│   └── README.md         # como rodar localmente com a API
+├── db/migrations/        # 001 schema + RLS, 002 auth/sessões/auditoria,
+│                         #   003 correção (order_items.created_at)
+├── src/                  # domínio: total, validação, regra PIX, tenant isolation
+│                         #   + parser/montagem da WhatsApp Cloud API
+├── migrations/001_init.sql  # histórico (espelho do schema original)
+├── public/               # DEMONSTRAÇÃO ESTÁTICA ANTIGA — não é produção
+│   └── index.html        #   (dados no navegador; ver limitação abaixo)
+└── tests/                # domínio, WhatsApp, admin-crud, security-privacy
+```
+
+**Produção = `server/` + `web/` + `db/migrations/`.** O servidor
+(`npm start`) sobe a API e serve o cliente web na mesma origem
+(`http://localhost:3000`), sem CORS e sem dependências externas.
+`public/` é só a demonstração antiga e **não** faz parte da produção.
+
+## Como rodar a versão de produção localmente
+
+Pré-requisitos: Node.js 24+ e PostgreSQL 16+ (ver `server/README.md`).
 
 ```bash
 cd ~/workspace/pedidoflow/code
-python3 -m http.server 8000 --directory public
-# abrir http://localhost:8000/ no navegador
+npm install
+# Banco local: criar papel/banco, aplicar db/migrations/001, 002 e 003
+export DATABASE_URL='postgres://pedidoflow_app:SENHA_FORTE@localhost:5432/pedidoflow'
+npm start   # http://localhost:3000 — cliente web de produção + API em /api
+# Primeiro uso: na tela inicial, "Primeiro acesso do Super Admin"
+# (só funciona uma vez); depois, donos se cadastram em
+# "Criar conta do meu restaurante".
+npm test    # testes antigos + testes do servidor (inclui o e2e de dois donos)
+npm run build
 ```
-
-O aplicativo é uma página única (`public/index.html`), sem dependências
-externas e sem CDN: landing, login, dashboard com KPIs, cardápio (CRUD),
-pedidos (busca, filtro, cancelamento com motivo, avanço de status),
-clientes, pagamentos (PIX com aprovação manual e auditoria), configurações,
-KDS Kanban em 6 colunas com som de novo pedido, Super Admin (com CRUD
-completo de restaurantes) e simulador de WhatsApp.
 
 ### Acesso — sem contas de demonstração (correção de privacidade, 09/12/2026)
 
@@ -100,8 +134,8 @@ Pré-requisito: Node.js 24+ (sem `npm install` — não há dependências).
 
 ```bash
 cd ~/workspace/pedidoflow/code
-npm test        # node --test "tests/*.test.js" (testes de domínio e WhatsApp)
-npm run build   # node --check src/domain.js && node --check src/whatsapp.js
+npm test        # testes antigos (27) + testes do servidor (inclui o e2e)
+npm run build   # node --check em src/, web/ e server/
 ```
 
 ## Estrutura
@@ -145,10 +179,13 @@ pedidoflow/code/
   e validação HMAC (`X-Hub-Signature-256`) do webhook.
   **Nenhum token é versionado**: token real vive só em variável de ambiente.
 
-## Arquitetura escolhida (produção futura)
+## Arquitetura implementada (produção)
 
-- **Front + API**: Next.js (TypeScript) — deploy em Vercel.
-- **Banco + Auth + Storage**: Supabase Free (Postgres, RLS, Auth).
+- **API**: Node.js 24 (stdlib + `pg`), sem framework — `server/`.
+- **Banco**: PostgreSQL 16 com Row Level Security forçado em todas as
+  tabelas de tenant — `db/migrations/`.
+- **Cliente web**: HTML/CSS/JS sem dependências, servido pela própria
+  API na mesma origem — `web/`.
 - **WhatsApp**: Meta WhatsApp Cloud API oficial (nunca automação não oficial).
 
 ### Ressalvas verificadas (09/12/2026, ver `../research_notes/pedidoflow-free-tiers.md`)
@@ -156,32 +193,54 @@ pedidoflow/code/
 - **Vercel Hobby proíbe uso comercial** (receber pagamentos, anunciar
   produto/serviço). Para um SaaS cobrando restaurantes, o correto seria o
   Pro (US$ 20/mês) ou alternativa comercialmente permitida (Netlify Free ou
-  Cloudflare Pages). O Hobby serve para MVP de demonstração/teste, não para
+  Cloudflare Pages/Workers). O Hobby serve para MVP de demonstração/teste, não para
   produção comercial.
 - **Supabase Free pausa após 1 semana de inatividade** e não tem backup
   automático (500 MB de banco, 50 mil MAU de Auth, 1 GB de storage).
+  Neon Free escala para zero após 5 min sem uso.
 - **WhatsApp em produção cobra por mensagem** no Brasil (utility/service
   US$ 0,0068; marketing US$ 0,0625, desde 01/10/2026), após 1.000 mensagens
   de serviço gratuitas/mês/número. Número de teste: até 5 destinatários.
 
-## O que falta para produção (depende do dono)
+## O que falta para implantar (bloqueios externos exatos)
 
-1. **Contas do dono** (o agente não cria contas com dados do dono):
-   GitHub, Vercel e Supabase (todas gratuitas, sem cartão, para o MVP).
-2. **WhatsApp ao vivo**: conta Meta Developer, Business Portfolio,
-   verificação empresarial (2–7 dias úteis), número comercial por
-   restaurante e forma de pagamento na Meta; depois configurar
-   `phone_number_id` + token permanente (System User) por restaurante.
-3. Aplicar `migrations/001_init.sql` no banco Supabase/Neon, ligar o
-   front Next.js a esse schema e apontar o webhook HTTPS para a API.
-4. Decisão comercial: manter o MVP como demonstração gratuita ou migrar
-   a hospedagem para plano comercialmente permitido / pago (ver ressalvas).
+Nada está provisionado nem hospedado — o que existe é o código, as
+migrations e os testes. Para produção com R$ 0,00, o dono precisa
+criar (contas gratuitas, sem cartão, com termos que permitam uso
+comercial):
+
+1. **Banco PostgreSQL gerenciado** com uso comercial permitido (ex.:
+   Neon Free ou Supabase Free, com as ressalvas acima); aplicar
+   `db/migrations/001`, `002` e `003` e criar o papel da aplicação
+   com os GRANTs de `server/README.md`.
+2. **Hospedagem** com uso comercial permitido (ex.: Netlify Free ou
+   Cloudflare Pages/Workers Free); subir `server/` + `web/` no mesmo
+   processo (`npm start`), com `DATABASE_URL`, `COOKIE_SECURE=true`
+   e os segredos do WhatsApp como variáveis de ambiente.
+3. **Conta Meta** para o WhatsApp ao vivo: conta Developer, Business
+   Portfolio, verificação empresarial (2–7 dias úteis), número
+   comercial por restaurante e token permanente (System User).
+4. **SMTP** para o envio do token de recuperação de senha (o fluxo
+   existe; o envio depende de um provedor configurado pelo dono).
+5. **URL de produção**: não existe até que 1 e 2 estejam feitos —
+   nenhuma URL foi inventada.
 
 ## Status
 
-- Aplicativo navegável (`public/index.html`): **implementado** — landing,
-  login, dashboard, cardápio, pedidos, clientes, pagamentos, configurações,
-  KDS e simulador de WhatsApp; dados em localStorage por restaurante.
+- Cliente web de produção (`web/`): **implementado** — login genérico,
+  registro de dono, primeiro acesso do Super Admin, recuperação de
+  senha, painel, cardápio, pedidos, clientes, pagamentos com aprovação
+  manual do PIX, KDS, configurações, WhatsApp, Super Admin e auditoria;
+  fala somente com a API de produção (token em `sessionStorage` apenas
+  como sessão — nenhum dado fica no navegador).
+- Servidor de produção (`server/` + `db/migrations/`): **implementado e
+  testado** — auth real (scrypt, sessões, RBAC), PostgreSQL com RLS,
+  webhook do WhatsApp com HMAC e trilha de auditoria. Teste de ponta a
+  ponta com dois donos em `server/tests/e2e-two-owners.test.js`.
+- Aplicativo navegável (`public/index.html`): **demonstração antiga** —
+  landing, login, dashboard, cardápio, pedidos, clientes, pagamentos,
+  configurações, KDS e simulador de WhatsApp; dados em localStorage por
+  restaurante. **Não é produção.**
 - CRUD de restaurantes no Super Admin: **implementado e testado** — botão
   “Adicionar restaurante”, edição, ativar/desativar sem apagar dados,
   exclusão com confirmação digitando o nome exato e criação da conta do
@@ -198,7 +257,7 @@ pedidoflow/code/
 - Código de domínio, integração WhatsApp, schema e testes: **implementado e testado localmente**.
 - Banco provisionado: **não** (nenhuma conta criada).
 - Deploy público: **não** (nenhuma URL inventada).
-- GitHub: https://github.com/CodeReaper196/pedidoflow (código enviado em 09/12/2026; o push de `public/index.html` é feito pelo agente principal).
+- GitHub: https://github.com/CodeReaper196/pedidoflow (código enviado em 09/12/2026; o push é feito pelo agente principal).
 
 
 ---
@@ -214,7 +273,7 @@ Documentação completa em [`server/README.md`](server/README.md).
 
 ```bash
 npm install
-npm test    # 27 testes antigos + 32 testes do servidor (PostgreSQL real)
+npm test    # 27 testes antigos + 41 testes do servidor, incluindo o e2e de dois donos (PostgreSQL real) — 68 no total
 npm run build
 npm start   # requer DATABASE_URL (ver server/.env.example)
 ```

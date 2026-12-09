@@ -2,7 +2,7 @@
   "dependencies": {
     "pg": "^8.23.1"
   },
-  "description": "PedidoFlow — SaaS multi-tenant de pedidos para restaurantes via WhatsApp. API de produção (Node + PostgreSQL com RLS) em server/; lógica de domínio em src/; demonstração estática em public/.",
+  "description": "PedidoFlow \u2014 SaaS multi-tenant de pedidos para restaurantes via WhatsApp. API de produ\u00e7\u00e3o (Node + PostgreSQL com RLS) em server/; cliente web de produ\u00e7\u00e3o em web/; l\u00f3gica de dom\u00ednio em src/; demonstra\u00e7\u00e3o est\u00e1tica em public/.",
   "engines": {
     "node": ">=24"
   },
@@ -10,7 +10,7 @@
   "name": "pedidoflow",
   "private": true,
   "scripts": {
-    "build": "node --check src/domain.js && node --check src/whatsapp.js && node --check server/index.js && node --check server/src/app.js && node --check server/src/auth.js && node --check server/src/db.js && node --check server/src/crypto.js && node --check server/src/audit.js && node --check server/src/validation.js && echo BUILD_OK",
+    "build": "node --check src/domain.js && node --check src/whatsapp.js && node --check web/app.js && node --check web/config.js && node --check server/index.js && node --check server/src/app.js && node --check server/src/auth.js && node --check server/src/db.js && node --check server/src/crypto.js && node --check server/src/audit.js && node --check server/src/validation.js && echo BUILD_OK",
     "test": "node --test \"tests/*.test.js\" && NODE_ENV=test node --test --test-concurrency=1 \"server/tests/*.test.js\"",
     "test:server": "NODE_ENV=test node --test --test-concurrency=1 \"server/tests/*.test.js\"",
     "start": "node server/index.js"

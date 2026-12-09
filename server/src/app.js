@@ -6,6 +6,8 @@
 // servidor a partir do cardápio real — nunca confiados do cliente.
 
 const http = require('http');
+const fs = require('fs');
+const pathLib = require('path');
 const { withSession, ADMIN_CTX } = require('./db');
 const auth = require('./auth');
 const { auditLog } = require('./audit');
@@ -312,6 +314,10 @@ function createApp(pool, options = {}) {
     const row = await withSession(pool, ctxFor(user), async (client) => {
       const r = await client.query('UPDATE restaurants SET ativo = $1, updated_at = now() WHERE id = $2 RETURNING *', [ativo, id]);
       if (r.rows.length === 0) throw notFound('restaurante não encontrado');
+      if (!ativo) {
+        // Desativar encerra as sessões ativas do restaurante na hora.
+        await client.query(`UPDATE sessions SET revoked_at = now() WHERE restaurant_id = $1 AND revoked_at IS NULL`, [id]);
+      }
       await auditLog(client, { restaurantId: id, actorId: user.id, acao: ativo ? 'restaurant.activate' : 'restaurant.deactivate', entidade: 'restaurant', entidadeId: id, detalhe: {} });
       return r.rows[0];
     });
@@ -971,6 +977,37 @@ function createApp(pool, options = {}) {
 function createServer(pool, options = {}) {
   const { handlers } = createApp(pool, options);
 
+  const MIME = {
+    '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+    '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+  };
+
+  /** Serve os arquivos do cliente web de produção (web/) quando
+   *  `staticDir` é informado (server/index.js). Sem ele, o servidor
+   *  é só API — é assim que os testes o usam, sem mudança de
+   *  comportamento. Sem CORS: cliente e API na mesma origem. */
+  async function serveStatic(req, res, urlPath) {
+    const staticDir = options.staticDir;
+    if (!staticDir) return false;
+    let rel = decodeURIComponent(urlPath);
+    if (rel === '/') rel = '/index.html';
+    const resolved = pathLib.normalize(pathLib.join(staticDir, rel));
+    if (!resolved.startsWith(pathLib.normalize(staticDir) + pathLib.sep) && resolved !== pathLib.normalize(staticDir)) return false;
+    let file = resolved;
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      // Navegação sem extensão cai no index.html (SPA); arquivo com
+      // extensão inexistente é 404 de verdade.
+      if (pathLib.extname(file)) return false;
+      file = pathLib.join(staticDir, 'index.html');
+      if (!fs.existsSync(file)) return false;
+    }
+    const ext = pathLib.extname(file);
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    fs.createReadStream(file).pipe(res);
+    return true;
+  }
+
   const routes = [
     ['GET', /^\/api\/health$/, handlers.health],
     ['POST', /^\/api\/auth\/setup-super-admin$/, handlers.setupSuperAdmin],
@@ -1020,6 +1057,9 @@ function createServer(pool, options = {}) {
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname;
       const query = Object.fromEntries(url.searchParams.entries());
+      if (req.method === 'GET' && !path.startsWith('/api')) {
+        if (await serveStatic(req, res, path)) return;
+      }
       if (path === '/' && req.method === 'GET') {
         sendJson(res, 200, { servico: 'pedidoflow-api', versao: '1.0.0-producao', documentacao: 'ver server/README.md' });
         return;

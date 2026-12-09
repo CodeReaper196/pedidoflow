@@ -80,6 +80,12 @@ async function validateSession(pool, token) {
     );
     const row = r.rows[0];
     if (!row || !row.user_ativo) return null;
+    // Restaurante desativado (ou excluído) invalida a sessão: o dono
+    // não continua operando depois da desativação pelo Super Admin.
+    if (row.user_restaurant_id) {
+      const rr = await client.query('SELECT ativo FROM restaurants WHERE id = $1', [row.user_restaurant_id]);
+      if (!rr.rows[0] || !rr.rows[0].ativo) return null;
+    }
     return {
       id: row.user_id, restaurant_id: row.user_restaurant_id, nome: row.user_nome,
       email: row.user_email, papel: row.user_papel, ativo: row.user_ativo,
@@ -98,6 +104,11 @@ async function login(pool, { email, senha }) {
       // Resposta genérica: não revela se o e-mail existe.
       await auditLog(client, { restaurantId: user ? user.restaurant_id : null, actorId: user ? user.id : null, acao: 'auth.login_falhou', entidade: 'user', entidadeId: user ? user.id : null, detalhe: { email: email.trim().toLowerCase() } });
       throw unauthorized('e-mail ou senha inválidos');
+    }
+    // Restaurante desativado não entra (mesma resposta genérica).
+    if (user.restaurant_id) {
+      const rr = await client.query('SELECT ativo FROM restaurants WHERE id = $1', [user.restaurant_id]);
+      if (!rr.rows[0] || !rr.rows[0].ativo) throw unauthorized('e-mail ou senha inválidos');
     }
     const session = await createSessionRecord(client, user);
     await auditLog(client, { restaurantId: user.restaurant_id, actorId: user.id, acao: 'auth.login', entidade: 'user', entidadeId: user.id, detalhe: {} });
