@@ -1,1 +1,23 @@
-{"dependencies":{},"description":"PedidoFlow — SaaS multi-tenant de pedidos para restaurantes via WhatsApp (MVP, lógica de domínio e integração WhatsApp Cloud API).","engines":{"node":">=24"},"license":"UNLICENSED","name":"pedidoflow","private":true,"scripts":{"build":"node --check src/domain.js && node --check src/whatsapp.js && echo BUILD_OK","test":"node --test \"tests/*.test.js\""},"type":"commonjs","version":"0.1.0"}
+{
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "description": "PedidoFlow — SaaS multi-tenant de pedidos para restaurantes via WhatsApp. API de produção (Node + PostgreSQL com RLS) em server/; lógica de domínio em src/; demonstração estática em public/.",
+  "engines": {
+    "node": ">=24"
+  },
+  "license": "UNLICENSED",
+  "name": "pedidoflow",
+  "private": true,
+  "scripts": {
+    "build": "node --check src/domain.js && node --check src/whatsapp.js && node --check server/index.js && node --check server/src/app.js && node --check server/src/auth.js && node --check server/src/db.js && node --check server/src/crypto.js && node --check server/src/audit.js && node --check server/src/validation.js && echo BUILD_OK",
+    "test": "node --test \"tests/*.test.js\" && NODE_ENV=test node --test --test-concurrency=1 \"server/tests/*.test.js\"",
+    "test:server": "NODE_ENV=test node --test --test-concurrency=1 \"server/tests/*.test.js\"",
+    "start": "node server/index.js"
+  },
+  "type": "commonjs",
+  "version": "0.1.0",
+  "devDependencies": {
+    "pg-mem": "^3.0.14"
+  }
+}

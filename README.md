@@ -199,3 +199,31 @@ pedidoflow/code/
 - Banco provisionado: **não** (nenhuma conta criada).
 - Deploy público: **não** (nenhuma URL inventada).
 - GitHub: https://github.com/CodeReaper196/pedidoflow (código enviado em 09/12/2026; o push de `public/index.html` é feito pelo agente principal).
+
+
+---
+
+## Versão PRODUÇÃO (API + PostgreSQL) — nova
+
+A pasta `server/` é a API de produção: Node.js + PostgreSQL 16 com
+Row Level Security, autenticação real (scrypt + sessões opacas
+HttpOnly + recuperação de senha), RBAC (`super_admin`, `owner`,
+`manager`, `kitchen`), isolamento multi-tenant no servidor e no
+banco, webhook da WhatsApp Cloud API e trilha de auditoria.
+Documentação completa em [`server/README.md`](server/README.md).
+
+```bash
+npm install
+npm test    # 27 testes antigos + 32 testes do servidor (PostgreSQL real)
+npm run build
+npm start   # requer DATABASE_URL (ver server/.env.example)
+```
+
+**Status honesto:** o código, as migrations (`db/migrations/`) e os
+testes estão prontos e verdes contra um PostgreSQL 16 real instalado
+nesta máquina (sem custo). **Nada está provisionado nem hospedado:**
+não há URL de produção, banco gerenciado, conta Meta nem envio de
+e-mail configurados — esses são bloqueios externos listados em
+`server/README.md` (contas gratuitas do dono, sem cartão). A pasta
+`public/` continua sendo apenas a demonstração estática antiga
+(dados no navegador) e NÃO é a versão de produção.
