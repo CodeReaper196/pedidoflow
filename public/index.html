@@ -75,7 +75,7 @@ const fmt=c=>((c||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL
 const uid=()=> 'id'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const nowISO=()=>new Date().toISOString();
 const hora=iso=>new Date(iso).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-let DB=null, session=null, tab='dashboard', waCart=[], waLog=[], waStep='inicio', waTipo='entrega', waPagamento='pix', waNome='', waEndereco='', waTroco='', orderFilter='todos', orderSearch='', soundOn=true;
+let DB=null, session=null, tab='dashboard', waCart=[], waLog=[], waStep='inicio', waTipo='entrega', waPagamento='pix', waNome='', waEndereco='', waTroco='', orderFilter='todos', orderSearch='', soundOn=true, adminFormVisible=false, adminEditingId=null, pendingDeleteId=null;
 
 function seed(){
   return {
@@ -86,8 +86,8 @@ function seed(){
       {email:'central@pedidoflow.com',senha:'central123',role:'owner',name:'Dono — Burgueria Central',restaurantId:'central'}
     ],
     restaurants:[
-      {id:'labella',name:'Pizzaria LaBella',active:true,open:'18:00',close:'23:00',prepMin:30,deliveryFee:500,minOrder:2000,pixKey:'contato@pizzarialabella.com.br',pixInstructions:'Envie o PIX para a chave acima e aguarde a confirmação manual pelo restaurante.'},
-      {id:'central',name:'Burgueria Central',active:true,open:'11:00',close:'22:00',prepMin:20,deliveryFee:400,minOrder:1500,pixKey:'pix@burgueriacentral.com.br',pixInstructions:'Envie o PIX para a chave acima e aguarde a confirmação manual pelo restaurante.'}
+      {id:'labella',name:'Pizzaria LaBella',active:true,open:'18:00',close:'23:00',prepMin:30,deliveryFee:500,minOrder:2000,pixKey:'contato@pizzarialabella.com.br',pixInstructions:'Envie o PIX para a chave acima e aguarde a confirmação manual pelo restaurante.',cnpj:'',ownerName:'Roberto',phone:'(11) 99999-0001',email:'labella@pedidoflow.com',address:'Rua das Pizzas, 123 — São Paulo/SP'},
+      {id:'central',name:'Burgueria Central',active:true,open:'11:00',close:'22:00',prepMin:20,deliveryFee:400,minOrder:1500,pixKey:'pix@burgueriacentral.com.br',pixInstructions:'Envie o PIX para a chave acima e aguarde a confirmação manual pelo restaurante.',cnpj:'',ownerName:'Central',phone:'(11) 98888-0002',email:'central@pedidoflow.com',address:'Av. Central, 456 — São Paulo/SP'}
     ],
     categories:[
       {id:'cat-pizzas',restaurantId:'labella',name:'Pizzas'},
@@ -129,11 +129,22 @@ function calcCart(items,rid){
 }
 function nextOrderNumber(rid){ return (DB.orders.filter(o=>o.restaurantId===rid).reduce((m,o)=>Math.max(m,o.number||0),0))+1; }
 /* ---------- Autenticação e shell ---------- */
+function tryLogin(email,senha){
+  const u=DB.users.find(x=>x.email===String(email||'').trim().toLowerCase() && x.senha===senha);
+  if(!u) return {ok:false,error:'E-mail ou senha inválidos.'};
+  if(u.restaurantId){
+    const r=DB.restaurants.find(x=>x.id===u.restaurantId);
+    if(!r) return {ok:false,error:'Restaurante não encontrado.'};
+    if(!r.active) return {ok:false,error:'Este restaurante está desativado. Peça ao Super Admin para reativá-lo.'};
+  }
+  return {ok:true,user:u};
+}
 function doLogin(e){
   e.preventDefault();
   const email=$('#loginEmail').value.trim().toLowerCase(), senha=$('#loginSenha').value;
-  const u=DB.users.find(x=>x.email===email && x.senha===senha);
-  if(!u){ $('#loginMsg').innerHTML='<div class="alert red">E-mail ou senha inválidos. Use uma conta de demonstração abaixo.</div>'; return; }
+  const res=tryLogin(email,senha);
+  if(!res.ok){ $('#loginMsg').innerHTML='<div class="alert red">'+esc(res.error)+' Use uma conta de demonstração abaixo.</div>'; return; }
+  const u=res.user;
   session={email:u.email,name:u.name,role:u.role,restaurantId:u.restaurantId};
   tab = u.role==='kitchen' ? 'cozinha' : 'dashboard';
   waLog=[]; waCart=[]; waStep='inicio';
@@ -141,6 +152,7 @@ function doLogin(e){
 }
 function logout(){ session=null; render(); }
 function setRestaurant(rid){ session.restaurantId=rid; tab='dashboard'; render(); }
+function backToSuperAdmin(){ session.restaurantId=null; tab='dashboard'; adminFormVisible=false; adminEditingId=null; pendingDeleteId=null; render(); }
 
 function render(){
   const app=$('#app'), box=$('#sessionBox');
@@ -179,7 +191,7 @@ function render(){
   const tabs = session.role==='kitchen'
     ? [['pedidos','Pedidos'],['cozinha','Cozinha']]
     : [['dashboard','Visão geral'],['pedidos','Pedidos'],['cozinha','Cozinha'],['cardapio','Cardápio'],['clientes','Clientes'],['pagamentos','Pagamentos'],['whatsapp','WhatsApp'],['config','Configurações'],['superadmin','Super Admin']];
-  let html = '<div class="card"><h2>'+esc(r.name)+'</h2><p class="muted">Aberto das '+esc(r.open)+' às '+esc(r.close)+' · Preparo médio '+r.prepMin+' min · Taxa de entrega '+fmt(r.deliveryFee)+' · Pedido mínimo '+fmt(r.minOrder)+'</p></div>';
+  let html = '<div class="card"><h2>'+esc(r.name)+'</h2><p class="muted">Aberto das '+esc(r.open)+' às '+esc(r.close)+' · Preparo médio '+r.prepMin+' min · Taxa de entrega '+fmt(r.deliveryFee)+' · Pedido mínimo '+fmt(r.minOrder)+'</p>'+(session.role==='superadmin'?'<button class="btn secondary small" onclick="backToSuperAdmin()">← Voltar ao Super Admin</button>':'')+'</div>';
   html += '<div class="alert red"><strong>WhatsApp ao vivo: BLOQUEADO (requisito externo).</strong> Conta Meta, verificação empresarial, número comercial e token do dono. Use a aba <strong>WhatsApp</strong> para o simulador.</div>';
   html += '<nav class="tabs">'+tabs.map(t=>'<button class="'+(tab===t[0]?'active':'')+'" onclick="goTab(\''+t[0]+'\')">'+t[1]+'</button>').join('')+'</nav>';
   html += '<div id="view">'+({dashboard:renderDashboard,pedidos:renderPedidos,cozinha:renderKDS,cardapio:renderCardapio,clientes:renderClientes,pagamentos:renderPagamentos,whatsapp:renderWhatsApp,config:renderConfig,superadmin:renderSuperAdmin}[tab]||renderDashboard)()+'</div>';
@@ -189,6 +201,34 @@ function goTab(t){ tab=t; render(); }
 function fillLogin(e,s){ const a=$('#loginEmail'),b=$('#loginSenha'); if(a){a.value=e;b.value=s;} }
 
 /* ---------- Dashboard ---------- */
+function renderDashboard(){
+  const rid=session.restaurantId;
+  const today=new Date().toISOString().slice(0,10);
+  const list=ordersOf(rid);
+  const t=list.filter(o=>(o.createdAt||'').slice(0,10)===today);
+  const valid=t.filter(o=>o.status!=='cancelado');
+  const sales=valid.reduce((s,o)=>s+o.total,0);
+  const waiting=list.filter(o=>o.status==='novo').length;
+  const prod=list.filter(o=>o.status==='confirmado'||o.status==='preparando').length;
+  const done=list.filter(o=>o.status==='concluido').length;
+  const ticket=valid.length?Math.round(sales/valid.length):0;
+  let html='<div class="grid g3">'
+  +'<div class="kpi"><div class="n">'+t.length+'</div><div class="l">Pedidos hoje</div></div>'
+  +'<div class="kpi"><div class="n">'+fmt(sales)+'</div><div class="l">Vendas hoje</div></div>'
+  +'<div class="kpi"><div class="n">'+fmt(ticket)+'</div><div class="l">Ticket médio hoje</div></div>'
+  +'<div class="kpi"><div class="n">'+waiting+'</div><div class="l">Aguardando (novos)</div></div>'
+  +'<div class="kpi"><div class="n">'+prod+'</div><div class="l">Em produção</div></div>'
+  +'<div class="kpi"><div class="n">'+done+'</div><div class="l">Concluídos</div></div></div>';
+  html+='<div class="card"><h2>Pedidos recentes</h2>'+(list.length? '<table><tr><th>Nº</th><th>Cliente</th><th>Total</th><th>Status</th><th>Pagamento</th></tr>'+list.slice(0,5).map(o=>'<tr><td>#'+o.number+'</td><td>'+esc(o.customerName)+'</td><td>'+fmt(o.total)+'</td><td>'+statusLabel(o.status)+'</td><td>'+payLabel(o.paymentMethod)+' · '+payStatusLabel(o.paymentStatus)+'</td></tr>').join('')+'</table>':'<p class="muted">Nenhum pedido ainda.</p>')+'</div>';
+  return html;
+}
+function upsertCustomer(rid,name,phone,address,total){
+  let c=DB.customers.find(x=>x.restaurantId===rid && x.phone===phone);
+  if(!c){ c={id:uid(),restaurantId:rid,name:name||'Cliente',phone:phone||'',address:address||'',total:0,orders:0}; DB.customers.push(c); }
+  if(name) c.name=name; if(address) c.address=address;
+  c.total=(c.total||0)+(total||0); c.orders=(c.orders||0)+1;
+  return c;
+}
 /* ---------- Cardápio ---------- */
 function renderCardapio(){
   const rid=session.restaurantId;
@@ -292,15 +332,128 @@ function renderConfig(){
 }
 function saveConfig(){ const r=R(); r.name=$('#cfgName').value.trim()||r.name; r.pixKey=$('#cfgPix').value.trim(); r.open=$('#cfgOpen').value; r.close=$('#cfgClose').value; r.prepMin=parseInt($('#cfgPrep').value||'30',10); r.deliveryFee=Math.round(parseFloat($('#cfgFee').value||'0')*100); r.minOrder=Math.round(parseFloat($('#cfgMin').value||'0')*100); r.pixInstructions=$('#cfgPixInst').value.trim(); save(); render(); }
 
+/* ---------- Super Admin: CRUD de restaurantes ---------- */
+function validateEmail(e){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e||'').trim()); }
+function validCnpj(cnpj){ const d=String(cnpj||'').replace(/\D/g,''); return d.length===0||d.length===14; }
+function createRestaurant(d){
+  const name=String(d.name||'').trim();
+  if(!name) return {ok:false,error:'Informe o nome do restaurante.'};
+  const loginEmail=String(d.loginEmail||'').trim().toLowerCase();
+  if(!validateEmail(loginEmail)) return {ok:false,error:'Informe um e-mail de login válido para o dono.'};
+  if(DB.users.some(u=>u.email===loginEmail)) return {ok:false,error:'Já existe uma conta com este e-mail.'};
+  if(!d.senha || String(d.senha).length<4) return {ok:false,error:'Informe uma senha com pelo menos 4 caracteres para o dono.'};
+  if(!validCnpj(d.cnpj)) return {ok:false,error:'CNPJ inválido: informe 14 dígitos.'};
+  const id='rest-'+uid();
+  const r={id:id,name:name,active:true,open:'11:00',close:'22:00',prepMin:30,deliveryFee:500,minOrder:1500,pixKey:'',pixInstructions:'Envie o PIX para a chave acima e aguarde a confirmação manual pelo restaurante.',cnpj:String(d.cnpj||'').trim(),ownerName:String(d.ownerName||'').trim(),phone:String(d.phone||'').trim(),email:String(d.email||loginEmail).trim(),address:String(d.address||'').trim()};
+  DB.restaurants.push(r);
+  DB.users.push({email:loginEmail,senha:d.senha,role:'owner',name:'Dono — '+name,restaurantId:id});
+  save();
+  return {ok:true,restaurant:r};
+}
+function updateRestaurant(id,d){
+  const r=DB.restaurants.find(x=>x.id===id);
+  if(!r) return {ok:false,error:'Restaurante não encontrado.'};
+  const name=String(d.name||'').trim();
+  if(!name) return {ok:false,error:'Informe o nome do restaurante.'};
+  if(!validCnpj(d.cnpj)) return {ok:false,error:'CNPJ inválido: informe 14 dígitos.'};
+  const owner=DB.users.find(u=>u.restaurantId===id && u.role==='owner');
+  const newEmail=String(d.loginEmail||'').trim().toLowerCase();
+  if(owner && newEmail && newEmail!==owner.email){
+    if(!validateEmail(newEmail)) return {ok:false,error:'Informe um e-mail de login válido para o dono.'};
+    if(DB.users.some(u=>u.email===newEmail && u!==owner)) return {ok:false,error:'Já existe uma conta com este e-mail.'};
+    owner.email=newEmail;
+  }
+  if(owner && d.senha){
+    if(String(d.senha).length<4) return {ok:false,error:'A senha deve ter pelo menos 4 caracteres.'};
+    owner.senha=d.senha;
+  }
+  if(owner) owner.name='Dono — '+name;
+  r.name=name; r.cnpj=String(d.cnpj||'').trim(); r.ownerName=String(d.ownerName||'').trim(); r.phone=String(d.phone||'').trim();
+  r.email=String(d.email||r.email||'').trim(); r.address=String(d.address||'').trim();
+  save();
+  return {ok:true,restaurant:r};
+}
+function setRestaurantActive(id,active){
+  const r=DB.restaurants.find(x=>x.id===id);
+  if(!r) return {ok:false,error:'Restaurante não encontrado.'};
+  r.active=!!active; save();
+  return {ok:true,restaurant:r};
+}
+function toggleRestaurant(id){
+  const r=DB.restaurants.find(x=>x.id===id);
+  if(!r) return;
+  setRestaurantActive(id,!r.active); render();
+}
+function deleteRestaurant(id,typedName){
+  const r=DB.restaurants.find(x=>x.id===id);
+  if(!r) return {ok:false,error:'Restaurante não encontrado.'};
+  if(String(typedName||'').trim()!==r.name) return {ok:false,error:'Para confirmar, digite o nome exato do restaurante: '+r.name};
+  DB.restaurants=DB.restaurants.filter(x=>x.id!==id);
+  DB.users=DB.users.filter(u=>u.restaurantId!==id);
+  DB.categories=DB.categories.filter(c=>c.restaurantId!==id);
+  DB.products=DB.products.filter(p=>p.restaurantId!==id);
+  DB.customers=DB.customers.filter(c=>c.restaurantId!==id);
+  DB.orders=DB.orders.filter(o=>o.restaurantId!==id);
+  DB.paymentEvents=DB.paymentEvents.filter(e=>e.restaurantId!==id);
+  DB.notifications=DB.notifications.filter(n=>n.restaurantId!==id);
+  if(session && session.restaurantId===id) session.restaurantId=null;
+  save();
+  return {ok:true};
+}
+function showAdminForm(id){
+  adminEditingId=id||null; adminFormVisible=true; pendingDeleteId=null; render();
+  setTimeout(function(){ const f=$('#admName'); if(f) f.focus(); },0);
+}
+function hideAdminForm(){ adminFormVisible=false; adminEditingId=null; render(); }
+function submitAdminForm(){
+  const wasNew=!adminEditingId;
+  const d={name:$('#admName').value,cnpj:$('#admCnpj').value,ownerName:$('#admOwner').value,phone:$('#admPhone').value,email:$('#admEmail').value,address:$('#admAddress').value,loginEmail:$('#admLoginEmail').value,senha:$('#admLoginSenha').value};
+  const res=wasNew?createRestaurant(d):updateRestaurant(adminEditingId,d);
+  if(!res.ok) return alert(res.error);
+  const loginEmail=String(d.loginEmail||'').trim().toLowerCase();
+  adminFormVisible=false; adminEditingId=null;
+  alert('Restaurante '+(wasNew?'criado':'editado')+' com sucesso!'+(wasNew?' Acesso do dono: '+loginEmail+' (use a senha definida no formulário).':''));
+  render();
+}
+function requestDeleteRestaurant(id){ pendingDeleteId=id; adminFormVisible=false; render(); }
+function cancelDeleteRestaurant(){ pendingDeleteId=null; render(); }
+function confirmDeleteRestaurant(){
+  const r=DB.restaurants.find(x=>x.id===pendingDeleteId);
+  if(!r) return;
+  const typed=$('#admDeleteName')?$('#admDeleteName').value:'';
+  const res=deleteRestaurant(r.id,typed);
+  if(!res.ok) return alert(res.error);
+  pendingDeleteId=null;
+  alert('Restaurante "'+r.name+'" excluído com todos os seus dados.');
+  render();
+}
 /* ---------- Super Admin ---------- */
 function renderSuperAdmin(){
   if(session && session.role!=='superadmin' && tab==='superadmin' && session.restaurantId){
     return '<div class="card"><h2>Super Admin</h2><p class="muted">Planos preparados para monetização futura — sem cobrança ativa. A gestão de contas é feita pelo Super Admin.</p><p>Total de restaurantes: '+DB.restaurants.length+' · Pedidos na plataforma: '+DB.orders.length+'</p></div>';
   }
-  return `<div class="card"><h2>Super Admin — restaurantes da plataforma</h2>
-  <p class="muted">Planos preparados para monetização futura — sem cobrança ativa e sem coleta de pagamento.</p>
-  <table><tr><th>Restaurante</th><th>Status</th><th>Pedidos</th><th>Ações</th></tr>${DB.restaurants.map(r=>{const n=DB.orders.filter(o=>o.restaurantId===r.id).length; return '<tr><td>'+esc(r.name)+'</td><td>'+(r.active?'<span class="badge b-pago">Ativo</span>':'<span class="badge b-recusado">Inativo</span>')+'</td><td>'+n+'</td><td><button class="btn small" onclick="toggleRestaurant(\''+r.id+'\')">'+(r.active?'Desativar':'Ativar')+'</button> <button class="btn small secondary" onclick="setRestaurant(\''+r.id+'\')">Gerenciar</button></td></tr>';}).join('')}</table>
-  <p class="muted">Estatísticas: '+DB.restaurants.length+' restaurante(s) · '+DB.orders.length+' pedido(s) · '+fmt(DB.orders.filter(o=>o.status!=='cancelado').reduce((s,o)=>s+o.total,0))+' em vendas.</p></div>`;
+  let html='<div class="card"><h2>Super Admin — restaurantes da plataforma</h2>'
+  +'<p class="muted">Planos preparados para monetização futura — sem cobrança ativa e sem coleta de pagamento. Cada restaurante tem seu próprio tenant isolado: cardápio, pedidos, clientes e pagamentos separados.</p>'
+  +'<button class="btn" id="btnAddRestaurant" onclick="showAdminForm()">＋ Adicionar restaurante</button>';
+  if(adminFormVisible){
+    const ed=adminEditingId?DB.restaurants.find(r=>r.id===adminEditingId):null;
+    const owner=ed?DB.users.find(u=>u.restaurantId===ed.id&&u.role==='owner'):null;
+    const v=function(x){ return esc(x||''); };
+    html+='<div class="card" style="margin-top:12px"><h3>'+(ed?'Editar restaurante — '+esc(ed.name):'Novo restaurante')+'</h3>'
+    +'<div class="grid g2"><div><label>Nome do restaurante *</label><input id="admName" value="'+v(ed&&ed.name)+'"></div><div><label>CNPJ (opcional)</label><input id="admCnpj" placeholder="00.000.000/0001-00" value="'+v(ed&&ed.cnpj)+'"></div></div>'
+    +'<div class="grid g2"><div><label>Nome do dono</label><input id="admOwner" value="'+v(ed&&ed.ownerName)+'"></div><div><label>Telefone</label><input id="admPhone" placeholder="(11) 99999-0000" value="'+v(ed&&ed.phone)+'"></div></div>'
+    +'<div class="grid g2"><div><label>E-mail de contato</label><input id="admEmail" type="email" value="'+v(ed&&ed.email)+'"></div><div><label>Endereço</label><input id="admAddress" value="'+v(ed&&ed.address)+'"></div></div>'
+    +'<h3>Conta do dono (acesso ao painel)</h3>'
+    +'<div class="grid g2"><div><label>E-mail de login *</label><input id="admLoginEmail" type="email" value="'+v(owner&&owner.email)+'"></div><div><label>Senha '+(ed?'(deixe em branco para manter a atual)':'*')+'</label><input id="admLoginSenha" type="password" placeholder="'+(ed?'••••••••':'mínimo 4 caracteres')+'"></div></div>'
+    +'<div class="flex"><button class="btn" onclick="submitAdminForm()">Salvar restaurante</button><button class="btn secondary" onclick="hideAdminForm()">Cancelar</button></div></div>';
+  }
+  if(pendingDeleteId){
+    const r=DB.restaurants.find(x=>x.id===pendingDeleteId);
+    if(r) html+='<div class="alert red" style="margin-top:12px"><strong>Excluir restaurante "'+esc(r.name)+'"?</strong><br>Esta ação remove o restaurante, a conta do dono e TODOS os dados desse restaurante (cardápio, pedidos, clientes e pagamentos). Os outros restaurantes não são afetados.<br><label>Para confirmar, digite o nome exato do restaurante:</label><input id="admDeleteName" placeholder="'+esc(r.name)+'"><div class="flex"><button class="btn danger" onclick="confirmDeleteRestaurant()">Excluir definitivamente</button><button class="btn secondary" onclick="cancelDeleteRestaurant()">Cancelar</button></div></div>';
+  }
+  html+='<table style="margin-top:12px"><tr><th>Restaurante</th><th>Dono</th><th>Contato</th><th>Status</th><th>Pedidos</th><th>Ações</th></tr>'+DB.restaurants.map(r=>{const n=DB.orders.filter(o=>o.restaurantId===r.id).length; return '<tr><td><strong>'+esc(r.name)+'</strong>'+(r.cnpj?'<br><span class="muted">CNPJ '+esc(r.cnpj)+'</span>':'')+'</td><td>'+esc(r.ownerName||'—')+'</td><td>'+esc(r.phone||'—')+(r.email?'<br>'+esc(r.email):'')+'</td><td>'+(r.active?'<span class="badge b-pago">Ativo</span>':'<span class="badge b-recusado">Inativo</span>')+'</td><td>'+n+'</td><td><button class="btn small secondary" onclick="showAdminForm(\''+r.id+'\')">Editar</button> <button class="btn small" onclick="toggleRestaurant(\''+r.id+'\')">'+(r.active?'Desativar':'Ativar')+'</button> <button class="btn small secondary" onclick="setRestaurant(\''+r.id+'\')">Gerenciar</button> <button class="btn small danger" onclick="requestDeleteRestaurant(\''+r.id+'\')">Excluir</button></td></tr>';}).join('')+'</table>'
+  +'<p class="muted">Estatísticas: '+DB.restaurants.length+' restaurante(s) · '+DB.orders.length+' pedido(s) · '+fmt(DB.orders.filter(o=>o.status!=='cancelado').reduce((s,o)=>s+o.total,0))+' em vendas.</p></div>';
+  return html;
 }
 /* ---------- Cozinha (KDS) ---------- */
 function renderKDS(){
@@ -403,6 +556,7 @@ function waConfirm(){
 
 /* ---------- Inicialização ---------- */
 load();
+window.PF={getDB:function(){return DB;},getSession:function(){return session;}};
 if(!waLog.length && false) waShowMenu();
 render();
 </script>

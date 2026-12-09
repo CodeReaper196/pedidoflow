@@ -24,8 +24,8 @@ O aplicativo é uma página única (`public/index.html`), sem dependências
 externas e sem CDN: landing, login, dashboard com KPIs, cardápio (CRUD),
 pedidos (busca, filtro, cancelamento com motivo, avanço de status),
 clientes, pagamentos (PIX com aprovação manual e auditoria), configurações,
-KDS Kanban em 6 colunas com som de novo pedido, Super Admin e simulador de
-WhatsApp.
+KDS Kanban em 6 colunas com som de novo pedido, Super Admin (com CRUD
+completo de restaurantes) e simulador de WhatsApp.
 
 ### Contas de demonstração
 
@@ -40,6 +40,29 @@ Dados iniciais: Pizzaria LaBella (Pizza Calabresa R$ 45,00 / promocional
 R$ 39,90, Coca Cola 2L R$ 15,00 / promocional R$ 13,99, taxa de entrega
 R$ 5,00) e Burgueria Central, para demonstrar o isolamento por tenant:
 um restaurante nunca vê os dados do outro.
+
+### Super Admin — CRUD de restaurantes
+
+No painel do Super Admin há o botão **“＋ Adicionar restaurante”**, que abre
+o formulário com nome (obrigatório), CNPJ (opcional), nome do dono,
+telefone, e-mail, endereço e a **conta do dono** (e-mail de login + senha,
+obrigatórios; e-mail único em toda a plataforma). Todo restaurante novo
+nasce com seu próprio tenant isolado e vazio (cardápio, pedidos, clientes
+e pagamentos próprios).
+
+- **Editar**: altera nome, CNPJ, dono, telefone, e-mail e endereço (e o
+  e-mail/senha de login do dono, se preenchidos) sem perder nenhum dado.
+- **Ativar/Desativar**: não apaga os dados; o restaurante desativado não
+  consegue fazer login (`tryLogin` bloqueia com “restaurante desativado”)
+  e aparece como Inativo; reativar restaura o acesso com tudo intacto.
+- **Excluir**: só após confirmação em duas etapas — é preciso digitar o
+  nome exato do restaurante e clicar em “Excluir definitivamente”. A
+  exclusão remove o restaurante, a conta do dono e todos os dados daquele
+  tenant, sem tocar nos outros restaurantes.
+
+Fluxo testado automaticamente em `tests/admin-crud.test.js`: criar →
+login do dono → isolamento → editar → desativar (login bloqueado) →
+reativar → excluir com nome errado (recusado) → excluir com nome exato.
 
 ### Limitação honesta desta versão estática
 
@@ -79,7 +102,8 @@ pedidoflow/code/
 │   └── 001_init.sql      # migration 001 — schema + políticas RLS por tenant
 └── tests/
     ├── domain.test.js    # total, desconto, inativo, tamanho inválido, PIX, tenant
-    └── whatsapp.test.js  # parser, meio a meio, payload, HMAC, verificação webhook
+    ├── whatsapp.test.js  # parser, meio a meio, payload, HMAC, verificação webhook
+    └── admin-crud.test.js # CRUD de restaurantes: criar, login, isolamento, editar, desativar/reativar, excluir com confirmação (carrega o script real de public/index.html num contexto vm)
 ```
 
 ## Regras de domínio implementadas (e testadas)
@@ -138,6 +162,11 @@ pedidoflow/code/
 - Aplicativo navegável (`public/index.html`): **implementado** — landing,
   login, dashboard, cardápio, pedidos, clientes, pagamentos, configurações,
   KDS e simulador de WhatsApp; dados em localStorage por restaurante.
+- CRUD de restaurantes no Super Admin: **implementado e testado** — botão
+  “Adicionar restaurante”, edição, ativar/desativar sem apagar dados,
+  exclusão com confirmação digitando o nome exato e criação da conta do
+  dono com e-mail único; restaurante desativado não faz login.
+  Teste: `tests/admin-crud.test.js` (fluxo completo, 22/22 testes no total).
 - Código de domínio, integração WhatsApp, schema e testes: **implementado e testado localmente**.
 - Banco provisionado: **não** (nenhuma conta criada).
 - Deploy público: **não** (nenhuma URL inventada).
