@@ -7,7 +7,7 @@ nenhum pacote instalado (zero dependências externas).
 > Este repositório é o **código de domínio + integração WhatsApp + schema**.
 > O aplicativo navegável (dashboard, cardápio, pedidos, KDS, Super Admin e
 > simulador de WhatsApp) foi entregue como artefato hospedado dentro do Muse
-> (`pedidoflow`). Repositório: https://github.com/CodeReaper196/pedidoflow — ainda sem URL pública de deploy.
+> (`pedidoflow`). Repositório: https://github.com/CodeReaper196/pedidoflow.
 
 ## Como abrir o aplicativo (navegável, sem instalar nada)
 
@@ -27,19 +27,32 @@ clientes, pagamentos (PIX com aprovação manual e auditoria), configurações,
 KDS Kanban em 6 colunas com som de novo pedido, Super Admin (com CRUD
 completo de restaurantes) e simulador de WhatsApp.
 
-### Contas de demonstração
+### Acesso — sem contas de demonstração (correção de privacidade, 09/12/2026)
 
-| E-mail | Senha | Acesso |
-|---|---|---|
-| super@pedidoflow.com | admin123 | Super Admin (todos os restaurantes) |
-| labella@pedidoflow.com | labella123 | Dono — Pizzaria LaBella |
-| cozinha@labella.com | cozinha123 | Cozinha — Pizzaria LaBella |
-| central@pedidoflow.com | central123 | Dono — Burgueria Central |
+A tela pública de login é genérica: só campos de e-mail e senha, botão
+“Entrar” e botão “Criar conta do meu restaurante”. **Não há nenhuma conta
+fixa, nenhuma lista de contas, nenhum botão de acesso rápido e nenhuma
+senha exibida na interface pública.** As antigas contas de demonstração
+foram removidas do código e do README.
 
-Dados iniciais: Pizzaria LaBella (Pizza Calabresa R$ 45,00 / promocional
-R$ 39,90, Coca Cola 2L R$ 15,00 / promocional R$ 13,99, taxa de entrega
-R$ 5,00) e Burgueria Central, para demonstrar o isolamento por tenant:
-um restaurante nunca vê os dados do outro.
+- **Primeiro uso**: uma tela de configuração inicial pede que o dono
+  defina o acesso do Super Admin (e-mail + senha escolhidos por ele).
+  Depois disso essa tela some e as credenciais nunca são exibidas.
+- **Super Admin**: acesso separado e discreto (“Acesso do Super Admin”),
+  só com e-mail e senha — sem credenciais exibidas em nenhuma tela.
+- **Dono de restaurante**: cria sua conta pelo auto-registro (cadastro do
+  restaurante + e-mail único + senha escolhida por ele). Cada restaurante
+  nasce como tenant isolado, com dados próprios e vazios.
+- **Logout** limpa a sessão por completo; um novo navegador/perfil começa
+  na tela de login genérica, sem sessão nem dados de outro dono.
+- **Isolamento**: cada dono só vê/edita/exclui os dados do seu restaurante
+  (checagem por `restaurant_id` em todas as operações, inclusive nas de
+  escrita — preço, ativar/desativar produto, avançar/cancelar pedido,
+  aprovar/recusar PIX). Bancos antigos, da versão com contas fixas, são
+  descartados automaticamente na abertura (`load()`).
+
+Dados iniciais: nenhum restaurante pré-criado. O dono cria o seu pelo
+cadastro e depois monta o cardápio no painel.
 
 ### Super Admin — CRUD de restaurantes
 
@@ -66,12 +79,18 @@ reativar → excluir com nome errado (recusado) → excluir com nome exato.
 
 ### Limitação honesta desta versão estática
 
-Os dados ficam no navegador do visitante (localStorage), isolados por
-restaurante. Não há banco de servidor, nem login real com senha
-criptografada nesta versão — as contas de demonstração são apenas para
-testar o fluxo. O schema PostgreSQL em `migrations/001_init.sql` é o
-banco da versão com servidor (Next.js + Supabase). O WhatsApp ao vivo
-está BLOQUEADO por requisito externo (conta Meta, verificação
+**VERSÃO DEMONSTRAÇÃO — sem autenticação central e sem banco de dados
+no servidor; os dados ficam no navegador de quem acessa. Não é um SaaS
+pronto para produção.**
+
+Os dados ficam no navegador do visitante (localStorage). O armazenamento
+no navegador **não** oferece segurança multi-tenant de servidor: o
+isolamento aqui é feito no código da página e qualquer pessoa com acesso
+ao navegador pode ler o que está gravado nele. Não há login real com
+senha criptografada nesta versão. O schema PostgreSQL em
+`migrations/001_init.sql` é o banco da versão com servidor (Next.js +
+Supabase), onde o isolamento seria imposto pelo banco (RLS). O WhatsApp
+ao vivo está BLOQUEADO por requisito externo (conta Meta, verificação
 empresarial, número comercial e token do dono); o que existe aqui é o
 simulador, que vende só o cardápio real e cria pedidos de verdade.
 
@@ -103,7 +122,8 @@ pedidoflow/code/
 └── tests/
     ├── domain.test.js    # total, desconto, inativo, tamanho inválido, PIX, tenant
     ├── whatsapp.test.js  # parser, meio a meio, payload, HMAC, verificação webhook
-    └── admin-crud.test.js # CRUD de restaurantes: criar, login, isolamento, editar, desativar/reativar, excluir com confirmação (carrega o script real de public/index.html num contexto vm)
+    ├── admin-crud.test.js # CRUD de restaurantes: criar, login, isolamento, editar, desativar/reativar, excluir com confirmação (carrega o script real de public/index.html num contexto vm)
+    └── security-privacy.test.js # privacidade: login genérico sem credenciais, dois donos em sessões separadas, logout, dono desativado, Super Admin separado (dois armazenamentos independentes)
 ```
 
 ## Regras de domínio implementadas (e testadas)
@@ -166,7 +186,15 @@ pedidoflow/code/
   “Adicionar restaurante”, edição, ativar/desativar sem apagar dados,
   exclusão com confirmação digitando o nome exato e criação da conta do
   dono com e-mail único; restaurante desativado não faz login.
-  Teste: `tests/admin-crud.test.js` (fluxo completo, 22/22 testes no total).
+  Teste: `tests/admin-crud.test.js` (fluxo completo, 27/27 testes no total).
+- Privacidade do login (correção de 09/12/2026): **implementado e testado**
+  — tela de login genérica sem credenciais, auto-registro do dono,
+  Super Admin definido na configuração inicial e separado, logout total,
+  migração que descarta bancos antigos com contas fixas, e banner
+  “VERSÃO DEMONSTRAÇÃO” em todas as telas. Teste:
+  `tests/security-privacy.test.js` (dois armazenamentos independentes
+  simulando dois navegadores). O aplicativo **não** é produção: sem
+  autenticação central e sem banco no servidor.
 - Código de domínio, integração WhatsApp, schema e testes: **implementado e testado localmente**.
 - Banco provisionado: **não** (nenhuma conta criada).
 - Deploy público: **não** (nenhuma URL inventada).

@@ -8,6 +8,7 @@
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f4f6f8;color:#1c2530;line-height:1.45}
 a{color:#0b7a4b}
+.demo-banner{background:#fef3c7;color:#7c2d12;border-bottom:1px solid #fdba74;padding:10px 20px;font-size:13px;font-weight:600;text-align:center}
 header{background:#0b7a4b;color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
 header h1{font-size:20px}
 header .sub{font-size:13px;opacity:.9}
@@ -62,8 +63,9 @@ footer{max-width:1180px;margin:0 auto;padding:10px 18px 30px;color:#64748b;font-
   <div><h1>🍕 PedidoFlow</h1><div class="sub">Pedidos pelo WhatsApp para restaurantes — PT-BR · BRL · R$ 0,00</div></div>
   <div id="sessionBox"></div>
 </header>
+<div class="demo-banner">VERSÃO DEMONSTRAÇÃO — sem autenticação central e sem banco de dados no servidor; os dados ficam no navegador de quem acessa. Não é um SaaS pronto para produção.</div>
 <main id="app"></main>
-<footer>PedidoFlow MVP — aplicativo estático de demonstração. Os dados ficam no navegador do visitante (localStorage), isolados por restaurante. O schema PostgreSQL da versão com servidor está em <code>migrations/001_init.sql</code>. O WhatsApp ao vivo está BLOQUEADO por requisito externo (conta Meta, verificação empresarial, número comercial e token do dono) — o que existe aqui é um simulador.</footer>
+<footer>PedidoFlow MVP — aplicativo estático de demonstração. Os dados ficam no navegador do visitante (localStorage). O schema PostgreSQL da versão com servidor está em <code>migrations/001_init.sql</code>. O WhatsApp ao vivo está BLOQUEADO por requisito externo (conta Meta, verificação empresarial, número comercial e token do dono) — o que existe aqui é um simulador.</footer>
 <script>
 'use strict';
 /* PedidoFlow — SPA estática, sem dependências externas e sem rede.
@@ -75,41 +77,47 @@ const fmt=c=>((c||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL
 const uid=()=> 'id'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const nowISO=()=>new Date().toISOString();
 const hora=iso=>new Date(iso).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-let DB=null, session=null, tab='dashboard', waCart=[], waLog=[], waStep='inicio', waTipo='entrega', waPagamento='pix', waNome='', waEndereco='', waTroco='', orderFilter='todos', orderSearch='', soundOn=true, adminFormVisible=false, adminEditingId=null, pendingDeleteId=null;
+let DB=null, session=null, tab='dashboard', waCart=[], waLog=[], waStep='inicio', waTipo='entrega', waPagamento='pix', waNome='', waEndereco='', waTroco='', orderFilter='todos', orderSearch='', soundOn=true, adminFormVisible=false, adminEditingId=null, pendingDeleteId=null, authView='login';
 
 function seed(){
+  /* Banco vazio por padrão: NENHUMA conta pré-criada, NENHUM restaurante
+     de exemplo com dono, NENHUMA credencial. O primeiro uso pede a
+     definição do acesso do Super Admin (ver setupSuperAdmin); cada dono
+     cria seu próprio restaurante e sua própria conta pelo cadastro. */
   return {
-    users:[
-      {email:'super@pedidoflow.com',senha:'admin123',role:'superadmin',name:'Super Admin',restaurantId:null},
-      {email:'labella@pedidoflow.com',senha:'labella123',role:'owner',name:'Dono — LaBella',restaurantId:'labella'},
-      {email:'cozinha@labella.com',senha:'cozinha123',role:'kitchen',name:'Cozinha — LaBella',restaurantId:'labella'},
-      {email:'central@pedidoflow.com',senha:'central123',role:'owner',name:'Dono — Burgueria Central',restaurantId:'central'}
-    ],
-    restaurants:[
-      {id:'labella',name:'Pizzaria LaBella',active:true,open:'18:00',close:'23:00',prepMin:30,deliveryFee:500,minOrder:2000,pixKey:'contato@pizzarialabella.com.br',pixInstructions:'Envie o PIX para a chave acima e aguarde a confirmação manual pelo restaurante.',cnpj:'',ownerName:'Roberto',phone:'(11) 99999-0001',email:'labella@pedidoflow.com',address:'Rua das Pizzas, 123 — São Paulo/SP'},
-      {id:'central',name:'Burgueria Central',active:true,open:'11:00',close:'22:00',prepMin:20,deliveryFee:400,minOrder:1500,pixKey:'pix@burgueriacentral.com.br',pixInstructions:'Envie o PIX para a chave acima e aguarde a confirmação manual pelo restaurante.',cnpj:'',ownerName:'Central',phone:'(11) 98888-0002',email:'central@pedidoflow.com',address:'Av. Central, 456 — São Paulo/SP'}
-    ],
-    categories:[
-      {id:'cat-pizzas',restaurantId:'labella',name:'Pizzas'},
-      {id:'cat-bebidas',restaurantId:'labella',name:'Bebidas'},
-      {id:'cat-lanches',restaurantId:'central',name:'Lanches'},
-      {id:'cat-bebidas-c',restaurantId:'central',name:'Bebidas'}
-    ],
-    products:[
-      {id:'prod-calabresa',restaurantId:'labella',categoryId:'cat-pizzas',name:'Pizza Calabresa',description:'Molho de tomate, mussarela, calabresa e cebola.',price:4500,promoPrice:3990,active:true,isPizza:true,sizes:[{name:'Pequena',extra:0},{name:'Média',extra:0},{name:'Grande',extra:1000}],flavors:['Calabresa','Mussarela','Portuguesa'],crusts:['Tradicional','Catupiry','Cheddar'],toppings:[{name:'Catupiry',price:500},{name:'Cheddar',price:600},{name:'Bacon',price:700}]},
-      {id:'prod-coca',restaurantId:'labella',categoryId:'cat-bebidas',name:'Coca Cola 2L',description:'Refrigerante Coca Cola, garrafa de 2 litros.',price:1500,promoPrice:1399,active:true,isPizza:false,sizes:[],flavors:[],crusts:[],toppings:[]},
-      {id:'prod-xburguer',restaurantId:'central',categoryId:'cat-lanches',name:'X-Burguer',description:'Pão, hambúrguer, queijo, alface e tomate.',price:2500,promoPrice:0,active:true,isPizza:false,sizes:[],flavors:[],crusts:[],toppings:[{name:'Bacon',price:500},{name:'Ovo',price:300}]},
-      {id:'prod-refri',restaurantId:'central',categoryId:'cat-bebidas-c',name:'Refrigerante Lata',description:'Lata 350 ml.',price:600,promoPrice:0,active:true,isPizza:false,sizes:[],flavors:[],crusts:[],toppings:[]}
-    ],
-    customers:[{id:'cli-roberto',restaurantId:'labella',name:'Roberto',phone:'(11) 99999-0001',address:'Rua das Pizzas, 123',total:4490,orders:1}],
-    orders:[{id:'ord-1',restaurantId:'labella',number:1,customerName:'Roberto',phone:'(11) 99999-0001',address:'Rua das Pizzas, 123',type:'entrega',items:[{productId:'prod-calabresa',name:'Pizza Calabresa',qty:1,size:'Média',flavor:'Calabresa',toppings:[],unitPrice:3990,subtotal:3990}],subtotal:3990,deliveryFee:500,discount:0,total:4490,paymentMethod:'cartao',paymentStatus:'pago',changeFor:0,status:'concluido',notes:'',cancelReason:'',createdAt:'2026-12-09T12:40:00'}],
-    paymentEvents:[{id:'pe-1',restaurantId:'labella',orderId:'ord-1',orderNumber:1,type:'pagamento_confirmado',note:'Cartão na entrega — pago.',at:'2026-12-09T12:40:00'}],
+    setupDone:false,
+    users:[],
+    restaurants:[],
+    categories:[],
+    products:[],
+    customers:[],
+    orders:[],
+    paymentEvents:[],
     notifications:[]
   };
 }
 function save(){ localStorage.setItem(LS_KEY, JSON.stringify(DB)); }
-function load(){ try{ DB=JSON.parse(localStorage.getItem(LS_KEY))||seed(); }catch(e){ DB=seed(); } if(!DB.users) DB=seed(); save(); }
+function load(){
+  /* Migração de privacidade: bancos antigos (versão com contas de
+     demonstração fixas) são descartados — nenhuma credencial antiga pode
+     vazar para a tela de login. O novo banco nasce vazio. */
+  try{ DB=JSON.parse(localStorage.getItem(LS_KEY)); }catch(e){ DB=null; }
+  if(!DB || typeof DB!=='object' || DB.setupDone===undefined || !Array.isArray(DB.users)){
+    DB=seed();
+  }
+  if(!Array.isArray(DB.restaurants)) DB=seed();
+  save();
+}
 function R(){ return DB.restaurants.find(r=>r.id===session.restaurantId); }
+/* Isolamento por tenant: uma operação só pode tocar registros do
+   restaurante da sessão atual. O Super Admin gerenciando um restaurante
+   usa session.restaurantId daquele tenant; sem tenant na sessão, nada
+   de outro restaurante pode ser alterado. */
+function owns(coll,id){
+  if(!session || !session.restaurantId) return false;
+  const it=DB[coll].find(x=>x.id===id);
+  return !!it && it.restaurantId===session.restaurantId;
+}
 function cats(rid){ return DB.categories.filter(c=>c.restaurantId===rid); }
 function prods(rid){ return DB.products.filter(p=>p.restaurantId===rid); }
 function ordersOf(rid){ return DB.orders.filter(o=>o.restaurantId===rid).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)); }
@@ -128,7 +136,45 @@ function calcCart(items,rid){
   return {subtotal:sub, deliveryFee:fee, total:sub+fee};
 }
 function nextOrderNumber(rid){ return (DB.orders.filter(o=>o.restaurantId===rid).reduce((m,o)=>Math.max(m,o.number||0),0))+1; }
-/* ---------- Autenticação e shell ---------- */
+/* ---------- Autenticação e shell ----------
+   Privacidade: a tela pública NUNCA exibe e-mails ou senhas de outros
+   donos. Não há contas fixas: o Super Admin é definido na configuração
+   inicial e cada dono cria sua própria conta pelo cadastro. */
+function setupSuperAdmin(email,senha,senha2){
+  if(DB.setupDone) return {ok:false,error:'A configuração inicial já foi feita.'};
+  const em=String(email||'').trim().toLowerCase();
+  if(!validateEmail(em)) return {ok:false,error:'Informe um e-mail válido para o Super Admin.'};
+  if(!senha || String(senha).length<6) return {ok:false,error:'A senha do Super Admin deve ter pelo menos 6 caracteres.'};
+  if(senha!==senha2) return {ok:false,error:'As senhas não conferem.'};
+  DB.users.push({email:em,senha:senha,role:'superadmin',name:'Super Admin',restaurantId:null});
+  DB.setupDone=true; save();
+  return {ok:true};
+}
+function doSetup(e){
+  e.preventDefault();
+  const res=setupSuperAdmin($('#setupEmail').value,$('#setupSenha').value,$('#setupSenha2').value);
+  if(!res.ok){ $('#setupMsg').innerHTML='<div class="alert red">'+esc(res.error)+'</div>'; return; }
+  authView='login'; render();
+}
+function registerRestaurant(d){
+  /* Auto-registro: cria o restaurante (tenant isolado, dados vazios) e a
+     conta do dono. Reaproveita createRestaurant, que já valida e-mail
+     único, CNPJ e senha. */
+  const res=createRestaurant(d);
+  if(!res.ok) return res;
+  return {ok:true,restaurant:res.restaurant};
+}
+function doRegister(e){
+  e.preventDefault();
+  const d={name:$('#regName').value,cnpj:$('#regCnpj').value,ownerName:$('#regOwner').value,phone:$('#regPhone').value,email:$('#regEmail').value,address:$('#regAddress').value,loginEmail:$('#regLoginEmail').value,senha:$('#regSenha').value};
+  if(d.senha!==$('#regSenha2').value){ $('#regMsg').innerHTML='<div class="alert red">As senhas não conferem.</div>'; return; }
+  const res=registerRestaurant(d);
+  if(!res.ok){ $('#regMsg').innerHTML='<div class="alert red">'+esc(res.error)+'</div>'; return; }
+  const login=tryLogin(d.loginEmail,d.senha);
+  if(login.ok){ session={email:login.user.email,name:login.user.name,role:login.user.role,restaurantId:login.user.restaurantId}; tab='dashboard'; }
+  authView='login'; render();
+}
+function setAuthView(v){ authView=v; render(); }
 function tryLogin(email,senha){
   const u=DB.users.find(x=>x.email===String(email||'').trim().toLowerCase() && x.senha===senha);
   if(!u) return {ok:false,error:'E-mail ou senha inválidos.'};
@@ -143,14 +189,20 @@ function doLogin(e){
   e.preventDefault();
   const email=$('#loginEmail').value.trim().toLowerCase(), senha=$('#loginSenha').value;
   const res=tryLogin(email,senha);
-  if(!res.ok){ $('#loginMsg').innerHTML='<div class="alert red">'+esc(res.error)+' Use uma conta de demonstração abaixo.</div>'; return; }
+  if(!res.ok){ $('#loginMsg').innerHTML='<div class="alert red">'+esc(res.error)+'</div>'; return; }
   const u=res.user;
   session={email:u.email,name:u.name,role:u.role,restaurantId:u.restaurantId};
   tab = u.role==='kitchen' ? 'cozinha' : 'dashboard';
   waLog=[]; waCart=[]; waStep='inicio';
   render();
 }
-function logout(){ session=null; render(); }
+function logout(){
+  /* Encerra a sessão por completo: nada da sessão anterior permanece na
+     tela. Um novo navegador/perfil começa na tela de login genérica. */
+  session=null; tab='dashboard'; waCart=[]; waLog=[]; waStep='inicio'; authView='login';
+  adminFormVisible=false; adminEditingId=null; pendingDeleteId=null;
+  render();
+}
 function setRestaurant(rid){ session.restaurantId=rid; tab='dashboard'; render(); }
 function backToSuperAdmin(){ session.restaurantId=null; tab='dashboard'; adminFormVisible=false; adminEditingId=null; pendingDeleteId=null; render(); }
 
@@ -158,28 +210,52 @@ function render(){
   const app=$('#app'), box=$('#sessionBox');
   if(!session){
     box.innerHTML='';
+    if(!DB.setupDone){
+      app.innerHTML = `
+    <div class="card"><h2>Configuração inicial</h2>
+    <p>Primeiro uso deste navegador: defina o acesso do <strong>Super Admin</strong>. Guarde bem este e-mail e esta senha — eles não serão exibidos novamente em nenhuma tela.</p>
+    <div id="setupMsg"></div>
+    <form onsubmit="doSetup(event)">
+      <label>E-mail do Super Admin</label><input id="setupEmail" type="email" required>
+      <label>Senha (mínimo 6 caracteres)</label><input id="setupSenha" type="password" required>
+      <label>Confirmar senha</label><input id="setupSenha2" type="password" required>
+      <button class="btn" type="submit">Definir acesso do Super Admin</button>
+    </form></div>
+    <div class="alert">VERSÃO DEMONSTRAÇÃO — sem autenticação central e sem banco de dados no servidor; os dados ficam no navegador de quem acessa. Não é um SaaS pronto para produção.</div>`;
+      return;
+    }
+    if(authView==='register'){
+      app.innerHTML = `
+    <div class="card"><h2>Criar conta do meu restaurante</h2>
+    <p>Cadastre seu restaurante e crie sua própria conta de acesso. Seu restaurante nasce com dados próprios e vazios — você só vê os dados do seu restaurante.</p>
+    <div id="regMsg"></div>
+    <form onsubmit="doRegister(event)">
+      <div class="grid g2"><div><label>Nome do restaurante *</label><input id="regName" required></div><div><label>CNPJ (opcional)</label><input id="regCnpj" placeholder="00.000.000/0001-00"></div></div>
+      <div class="grid g2"><div><label>Nome do dono</label><input id="regOwner"></div><div><label>Telefone</label><input id="regPhone" placeholder="(11) 99999-0000"></div></div>
+      <div class="grid g2"><div><label>E-mail de contato</label><input id="regEmail" type="email"></div><div><label>Endereço</label><input id="regAddress"></div></div>
+      <h3>Sua conta de acesso</h3>
+      <div class="grid g2"><div><label>E-mail de login *</label><input id="regLoginEmail" type="email" required></div><div><label>Senha *</label><input id="regSenha" type="password" required></div></div>
+      <label>Confirmar senha *</label><input id="regSenha2" type="password" required>
+      <button class="btn" type="submit">Criar meu restaurante e entrar</button>
+      <button class="btn secondary" type="button" onclick="setAuthView('login')">Já tenho conta — Entrar</button>
+    </form></div>
+    <div class="alert">VERSÃO DEMONSTRAÇÃO — sem autenticação central e sem banco de dados no servidor; os dados ficam no navegador de quem acessa. Não é um SaaS pronto para produção.</div>`;
+      return;
+    }
+    const isSuper = authView==='superadmin';
     app.innerHTML = `
     <div class="card"><h2>Peça pelo WhatsApp. Sem fila, sem erro de anotação.</h2>
-    <p>O PedidoFlow automatiza o pedido completo pelo WhatsApp: cardápio real, pedido, pagamento e cozinha. Cada restaurante tem seu próprio cardápio, clientes, pedidos e configurações — sem ver os dados dos outros.</p>
-    <p class="muted">Demonstração com dados no navegador. Faça login com uma conta de demonstração para entrar no painel.</p></div>
+    <p>O PedidoFlow automatiza o pedido completo pelo WhatsApp: cardápio real, pedido, pagamento e cozinha. Cada restaurante tem seu próprio cardápio, clientes, pedidos e configurações — sem ver os dados dos outros.</p></div>
     <div class="alert red"><strong>WhatsApp ao vivo: BLOQUEADO (requisito externo).</strong> A conexão real com a API oficial da Meta exige conta Meta do dono, verificação empresarial, número comercial por restaurante e token permanente. Aqui funciona o <strong>simulador de WhatsApp</strong>, que vende só o cardápio real e cria pedidos de verdade no painel.</div>
-    <div class="grid g2">
-      <div class="card"><h2>Entrar</h2><div id="loginMsg"></div>
-        <form onsubmit="doLogin(event)">
-          <label>E-mail</label><input id="loginEmail" type="email" required value="labella@pedidoflow.com">
-          <label>Senha</label><input id="loginSenha" type="password" required value="labella123">
-          <button class="btn" type="submit">Entrar no painel</button>
-        </form></div>
-      <div class="card"><h2>Contas de demonstração</h2>
-        <table><tr><th>Conta</th><th>Senha</th><th>Acesso</th></tr>
-        <tr><td>super@pedidoflow.com</td><td>admin123</td><td>Super Admin (todos os restaurantes)</td></tr>
-        <tr><td>labella@pedidoflow.com</td><td>labella123</td><td>Dono — Pizzaria LaBella</td></tr>
-        <tr><td>cozinha@labella.com</td><td>cozinha123</td><td>Cozinha — Pizzaria LaBella</td></tr>
-        <tr><td>central@pedidoflow.com</td><td>central123</td><td>Dono — Burgueria Central</td></tr></table>
-        <p class="muted">Troque de conta para ver o isolamento por restaurante: a Burgueria Central não vê os pedidos da LaBella, e vice-versa.</p>
-        <button class="btn secondary" onclick="fillLogin('super@pedidoflow.com','admin123')">Usar Super Admin</button>
-        <button class="btn secondary" onclick="fillLogin('central@pedidoflow.com','central123')">Usar Burgueria Central</button>
-      </div>
+    <div class="alert">VERSÃO DEMONSTRAÇÃO — sem autenticação central e sem banco de dados no servidor; os dados ficam no navegador de quem acessa. Não é um SaaS pronto para produção.</div>
+    <div class="card"><h2>${isSuper?'Acesso do Super Admin':'Entrar'}</h2><div id="loginMsg"></div>
+      <form onsubmit="doLogin(event)">
+        <label>E-mail</label><input id="loginEmail" type="email" required autocomplete="username">
+        <label>Senha</label><input id="loginSenha" type="password" required autocomplete="current-password">
+        <button class="btn" type="submit">Entrar</button>
+        ${isSuper?'<button class="btn secondary" type="button" onclick="setAuthView(\'login\')">← Voltar ao login</button>':'<button class="btn secondary" type="button" onclick="setAuthView(\'register\')">Criar conta do meu restaurante</button>'}
+      </form>
+      ${isSuper?'':'<p class="muted" style="margin-top:10px"><a href="#" onclick="setAuthView(\'superadmin\');return false;">Acesso do Super Admin</a></p>'}
     </div>`;
     return;
   }
@@ -190,7 +266,7 @@ function render(){
   const r=R(); if(!r){ session.restaurantId=null; render(); return; }
   const tabs = session.role==='kitchen'
     ? [['pedidos','Pedidos'],['cozinha','Cozinha']]
-    : [['dashboard','Visão geral'],['pedidos','Pedidos'],['cozinha','Cozinha'],['cardapio','Cardápio'],['clientes','Clientes'],['pagamentos','Pagamentos'],['whatsapp','WhatsApp'],['config','Configurações'],['superadmin','Super Admin']];
+    : [['dashboard','Visão geral'],['pedidos','Pedidos'],['cozinha','Cozinha'],['cardapio','Cardápio'],['clientes','Clientes'],['pagamentos','Pagamentos'],['whatsapp','WhatsApp'],['config','Configurações']];
   let html = '<div class="card"><h2>'+esc(r.name)+'</h2><p class="muted">Aberto das '+esc(r.open)+' às '+esc(r.close)+' · Preparo médio '+r.prepMin+' min · Taxa de entrega '+fmt(r.deliveryFee)+' · Pedido mínimo '+fmt(r.minOrder)+'</p>'+(session.role==='superadmin'?'<button class="btn secondary small" onclick="backToSuperAdmin()">← Voltar ao Super Admin</button>':'')+'</div>';
   html += '<div class="alert red"><strong>WhatsApp ao vivo: BLOQUEADO (requisito externo).</strong> Conta Meta, verificação empresarial, número comercial e token do dono. Use a aba <strong>WhatsApp</strong> para o simulador.</div>';
   html += '<nav class="tabs">'+tabs.map(t=>'<button class="'+(tab===t[0]?'active':'')+'" onclick="goTab(\''+t[0]+'\')">'+t[1]+'</button>').join('')+'</nav>';
@@ -198,7 +274,6 @@ function render(){
   app.innerHTML = html;
 }
 function goTab(t){ tab=t; render(); }
-function fillLogin(e,s){ const a=$('#loginEmail'),b=$('#loginSenha'); if(a){a.value=e;b.value=s;} }
 
 /* ---------- Dashboard ---------- */
 function renderDashboard(){
@@ -244,7 +319,7 @@ function renderCardapio(){
   return html;
 }
 function addCategory(){ const n=$('#newCat').value.trim(); if(!n) return alert('Informe o nome da categoria.'); DB.categories.push({id:uid(),restaurantId:session.restaurantId,name:n}); save(); render(); }
-function delCategory(id){ if(!confirm('Excluir esta categoria? Os produtos ficam sem categoria.')) return; DB.categories=DB.categories.filter(c=>c.id!==id); DB.products.forEach(p=>{ if(p.categoryId===id) p.categoryId=''; }); save(); render(); }
+function delCategory(id){ if(!owns('categories',id)) return; if(!confirm('Excluir esta categoria? Os produtos ficam sem categoria.')) return; DB.categories=DB.categories.filter(c=>c.id!==id); DB.products.forEach(p=>{ if(p.categoryId===id) p.categoryId=''; }); save(); render(); }
 function addProduct(){
   const name=$('#npName').value.trim(); if(!name) return alert('Informe o nome do produto.');
   const price=Math.round(parseFloat($('#npPrice').value||'0')*100), promo=Math.round(parseFloat($('#npPromo').value||'0')*100);
@@ -252,9 +327,9 @@ function addProduct(){
   DB.products.push({id:uid(),restaurantId:session.restaurantId,categoryId:$('#npCat').value,name,description:$('#npDesc').value.trim(),price,promoPrice:promo,active:true,isPizza,sizes:isPizza?[{name:'Pequena',extra:0},{name:'Média',extra:0},{name:'Grande',extra:1000}]:[],flavors:isPizza?['Calabresa','Mussarela','Portuguesa']:[],crusts:isPizza?['Tradicional','Catupiry']:[] ,toppings:isPizza?[{name:'Catupiry',price:500},{name:'Bacon',price:700}]:[]});
   save(); render();
 }
-function setPrice(id,v,kind){ const p=DB.products.find(x=>x.id===id); if(!p) return; const c=Math.round(parseFloat(v||'0')*100); if(kind==='price') p.price=c; else p.promoPrice=c; save(); render(); }
-function toggleProduct(id){ const p=DB.products.find(x=>x.id===id); if(p){ p.active=!p.active; save(); render(); } }
-function delProduct(id){ if(!confirm('Excluir este produto?')) return; DB.products=DB.products.filter(p=>p.id!==id); save(); render(); }
+function setPrice(id,v,kind){ if(!owns('products',id)) return; const p=DB.products.find(x=>x.id===id); if(!p) return; const c=Math.round(parseFloat(v||'0')*100); if(kind==='price') p.price=c; else p.promoPrice=c; save(); render(); }
+function toggleProduct(id){ if(!owns('products',id)) return; const p=DB.products.find(x=>x.id===id); if(p){ p.active=!p.active; save(); render(); } }
+function delProduct(id){ if(!owns('products',id)) return; if(!confirm('Excluir este produto?')) return; DB.products=DB.products.filter(p=>p.id!==id); save(); render(); }
 
 /* ---------- Pedidos ---------- */
 function renderPedidos(){
@@ -284,6 +359,7 @@ function renderPedidos(){
 function renderPedidosOnly(){ const v=$('#view'); if(v) v.innerHTML=renderPedidos(); const s=$('#ordSearch'); if(s){ s.focus(); s.setSelectionRange(s.value.length,s.value.length);} }
 function nextStatusLabel(s){ return {novo:'Confirmado',confirmado:'Preparando',preparando:'Pronto',pronto:'Saiu p/ entrega',saiu:'Concluído'}[s]||''; }
 function advanceOrder(id){
+  if(!owns('orders',id)) return;
   const o=DB.orders.find(x=>x.id===id); if(!o) return;
   if(o.status==='novo') o.status='confirmado';
   else if(o.status==='confirmado'){ if(!canEnterProduction(o)) return alert('PIX ainda não confirmado. Aprove o pagamento antes de iniciar o preparo.'); o.status='preparando'; }
@@ -293,11 +369,12 @@ function advanceOrder(id){
   save(); render();
 }
 function cancelOrder(id){
+  if(!owns('orders',id)) return;
   const reason=prompt('Motivo do cancelamento (obrigatório):'); if(!reason||!reason.trim()) return alert('Informe o motivo do cancelamento.');
   const o=DB.orders.find(x=>x.id===id); if(!o) return; o.status='cancelado'; o.cancelReason=reason.trim(); save(); render();
 }
-function approvePix(id){ const o=DB.orders.find(x=>x.id===id); if(!o) return; o.paymentStatus='pago'; logPay(o.restaurantId,o,'aprovacao_manual_pix','PIX aprovado manualmente por '+session.name+'.'); save(); render(); }
-function rejectPix(id){ const o=DB.orders.find(x=>x.id===id); if(!o) return; o.paymentStatus='recusado'; logPay(o.restaurantId,o,'recusa_pix','PIX recusado manualmente por '+session.name+'.'); save(); render(); }
+function approvePix(id){ if(!owns('orders',id)) return; const o=DB.orders.find(x=>x.id===id); if(!o) return; o.paymentStatus='pago'; logPay(o.restaurantId,o,'aprovacao_manual_pix','PIX aprovado manualmente por '+session.name+'.'); save(); render(); }
+function rejectPix(id){ if(!owns('orders',id)) return; const o=DB.orders.find(x=>x.id===id); if(!o) return; o.paymentStatus='recusado'; logPay(o.restaurantId,o,'recusa_pix','PIX recusado manualmente por '+session.name+'.'); save(); render(); }
 
 /* ---------- Clientes ---------- */
 function renderClientes(){
@@ -429,9 +506,7 @@ function confirmDeleteRestaurant(){
 }
 /* ---------- Super Admin ---------- */
 function renderSuperAdmin(){
-  if(session && session.role!=='superadmin' && tab==='superadmin' && session.restaurantId){
-    return '<div class="card"><h2>Super Admin</h2><p class="muted">Planos preparados para monetização futura — sem cobrança ativa. A gestão de contas é feita pelo Super Admin.</p><p>Total de restaurantes: '+DB.restaurants.length+' · Pedidos na plataforma: '+DB.orders.length+'</p></div>';
-  }
+  if(!session || session.role!=='superadmin') return '<div class="card"><h2>Acesso negado</h2><p>Esta área é exclusiva do Super Admin.</p></div>';
   let html='<div class="card"><h2>Super Admin — restaurantes da plataforma</h2>'
   +'<p class="muted">Planos preparados para monetização futura — sem cobrança ativa e sem coleta de pagamento. Cada restaurante tem seu próprio tenant isolado: cardápio, pedidos, clientes e pagamentos separados.</p>'
   +'<button class="btn" id="btnAddRestaurant" onclick="showAdminForm()">＋ Adicionar restaurante</button>';
