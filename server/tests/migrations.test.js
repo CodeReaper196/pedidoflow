@@ -12,7 +12,7 @@ const path = require('node:path');
 const { startTestServer, stopTestServer } = require('./helpers');
 
 const MIGRATIONS_DIR = path.join(__dirname, '..', '..', 'db', 'migrations');
-const TENANT_TABLES = ['categories', 'products', 'product_sizes', 'product_flavors', 'product_toppings', 'customers', 'orders', 'order_items', 'payments', 'payment_events', 'notifications', 'wa_configs'];
+const TENANT_TABLES = ['categories', 'products', 'product_sizes', 'product_flavors', 'product_toppings', 'customers', 'orders', 'order_items', 'payments', 'payment_events', 'notifications', 'wa_configs', 'wa_conversations'];
 
 let ctx;
 test.before(async () => {
@@ -23,13 +23,18 @@ test.after(async () => { await stopTestServer(ctx); });
 
 test('migrations contêm RLS + FORCE em todas as tabelas de tenant', () => {
   const sql001 = fs.readFileSync(path.join(MIGRATIONS_DIR, '001_init.sql'), 'utf8');
-  for (const t of TENANT_TABLES) {
+  for (const t of TENANT_TABLES.filter((t) => t !== 'wa_conversations')) {
     assert.match(sql001, new RegExp(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`), `001 sem RLS em ${t}`);
     assert.match(sql001, new RegExp(`ALTER TABLE ${t} FORCE ROW LEVEL SECURITY`), `001 sem FORCE RLS em ${t}`);
   }
   assert.match(sql001, /CREATE POLICY tenant_isolation/);
   assert.match(sql001, /app\.is_super_admin/);
   assert.match(sql001, /app\.restaurant_id/);
+  const sql004 = fs.readFileSync(path.join(MIGRATIONS_DIR, '004_wa_conversations.sql'), 'utf8');
+  assert.match(sql004, /CREATE TABLE IF NOT EXISTS wa_conversations/);
+  assert.match(sql004, /ALTER TABLE wa_conversations ENABLE ROW LEVEL SECURITY/);
+  assert.match(sql004, /ALTER TABLE wa_conversations FORCE ROW LEVEL SECURITY/);
+  assert.match(sql004, /CREATE POLICY tenant_isolation ON wa_conversations/);
 });
 
 test('migration 002 contém sessões, recuperação, auditoria e funções SECURITY DEFINER', () => {

@@ -1,20 +1,21 @@
 // PedidoFlow — integração WhatsApp Cloud API (Meta).
-// Parser DETERMINÍSTICO de linguagem natural + montagem de payload do webhook.
+// Parser DETERMINÍSTICO de linguagem natural + montagem e envio de
+// mensagens pelo webhook.
 // IMPORTANTE:
-// - Nenhum token, segredo ou credencial é versionado aqui. Token real vive
-//   apenas em variável de ambiente no servidor (ex.: WHATSAPP_TOKEN) e
-//   nunca entra em código, commit ou log.
-// - Nada aqui ENVIA mensagem de verdade: montarMensagemWhatsApp() só monta
-//   o payload (método + URL + corpo). O envio real depende de credenciais
-//   Meta do dono, que hoje NÃO existem neste repositório (integração ao vivo
-//   BLOQUEADA até o dono criar app Meta, verificação empresarial e número).
+// - Nenhum token, segredo ou credencial é versionado aqui. O token de
+//   acesso vive apenas como segredo no servidor (WA_ACCESS_TOKEN) e
+//   nunca entra em código, commit ou log. enviarMensagemTexto() recebe
+//   o token como argumento (do ambiente) e nunca o registra em log.
 // - Nunca use automação não oficial de WhatsApp Web / QR / scraping:
 //   isso viola os termos da Meta e arrisca banimento do número.
+// - Respostas do chatbot só são enviadas dentro da janela de 24 h
+//   aberta pela mensagem do cliente (mensagem de texto livre); fora
+//   dela, a Meta exige template aprovado (montarTemplateWhatsApp).
 
 'use strict';
 
 const crypto = require('node:crypto');
-const { validarPedido } = require('./domain');
+const { validarPedido, formatarBRL } = require('./domain');
 
 // Versão da Graph API usada nos payloads.
 const GRAPH_API_VERSION = 'v21.0';
@@ -112,6 +113,40 @@ function parsePedido(texto, cardapio) {
 }
 
 /**
+ * Envia uma mensagem de texto pela WhatsApp Cloud API:
+ * POST graph.facebook.com/<phone_number_id>/messages.
+ * O token vem do ambiente (nunca versionado, nunca registrado em log).
+ * @param {{phoneNumberId:string, para:string, texto:string, accessToken:string, fetchImpl?:Function}} args
+ * @returns {Promise<Object>} resposta da Meta ({ messages: [{ id }] })
+ */
+async function enviarMensagemTexto({ phoneNumberId, para, texto, accessToken, fetchImpl }) {
+  if (!phoneNumberId) throw new Error('phoneNumberId é obrigatório');
+  if (!para) throw new Error('destinatário (para) é obrigatório');
+  if (!texto) throw new Error('texto é obrigatório');
+  if (!accessToken) throw new Error('token de acesso da Meta não configurado');
+  const enviar = fetchImpl || fetch;
+  const res = await enviar(`https://graph.facebook.com/${GRAPH_API_VERSION}/${phoneNumberId}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: para,
+      type: 'text',
+      text: { preview_url: false, body: texto },
+    }),
+  });
+  const dados = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const erro = new Error(`envio WhatsApp falhou (${res.status})`);
+    erro.status = res.status;
+    erro.detalhes = dados;
+    throw erro;
+  }
+  return dados;
+}
+
+/**
  * Monta (sem enviar) o payload de envio de mensagem de texto
  * pela WhatsApp Cloud API: POST graph.facebook.com/<phone_number_id>/messages.
  * O token real NÃO é incluído: o chamador deve injetá-lo do ambiente.
@@ -187,12 +222,48 @@ function verificarWebhook({ mode, verifyToken, challenge, tokenEsperado }) {
   return null;
 }
 
+/**
+ * Formata o cardápio real como texto para o WhatsApp, agrupado por
+ * categoria, com preços do servidor (nunca inventados).
+ * @param {{nome:string, produtos:Array}} menu produtos com { nome, preco, precosPorTamanho, categoria, ativo }
+ * @returns {string}
+ */
+function formatarCardapio(menu) {
+  const nome = (menu && menu.nome) || 'Cardápio';
+  const produtos = ((menu && menu.produtos) || []).filter((p) => p.ativo !== false);
+  if (produtos.length === 0) return `*${nome}*\n\nO cardápio ainda está vazio.`;
+  const porCategoria = new Map();
+  for (const p of produtos) {
+    const cat = p.categoria || 'Cardápio';
+    if (!porCategoria.has(cat)) porCategoria.set(cat, []);
+    porCategoria.get(cat).push(p);
+  }
+  const linhas = [`*${nome}*`, ''];
+  for (const [cat, lista] of porCategoria) {
+    linhas.push(`*${cat}*`);
+    for (const p of lista) {
+      if (p.precosPorTamanho) {
+        const tamanhos = Object.entries(p.precosPorTamanho)
+          .map(([t, preco]) => `${t} ${formatarBRL(preco)}`).join(' · ');
+        linhas.push(`• ${p.nome} — ${tamanhos}`);
+      } else {
+        linhas.push(`• ${p.nome} — ${formatarBRL(p.preco)}`);
+      }
+    }
+    linhas.push('');
+  }
+  linhas.push('Me diga o que você quer (ex.: "quero uma pizza grande de calabresa e uma coca").');
+  return linhas.join('\n').trim();
+}
+
 module.exports = {
   GRAPH_API_VERSION,
   normalizar,
   parsePedido,
   montarMensagemWhatsApp,
   montarTemplateWhatsApp,
+  enviarMensagemTexto,
+  formatarCardapio,
   validarAssinaturaWebhook,
   verificarWebhook,
 };

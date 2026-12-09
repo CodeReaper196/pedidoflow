@@ -10,6 +10,7 @@ const auth = require('./auth');
 const { auditLog } = require('./audit');
 const domain = require('../../src/domain');
 const wa = require('../../src/whatsapp');
+const chatbot = require('./chatbot');
 const {
   ApiError, badRequest, unauthorized, forbidden, notFound, conflict,
   isEmail, isUuid, isNonEmptyString, isOptionalString, isInt, isCnpj,
@@ -97,7 +98,9 @@ function requireRoles(user, roles) {
 /** Carrega o cardápio do tenant no formato esperado por src/domain.js. */
 async function loadMenu(client, restaurantId) {
   const prods = await client.query(
-    `SELECT id, restaurant_id, nome, preco_centavos, promocao_centavos, ativo FROM products WHERE restaurant_id = $1 ORDER BY nome`,
+    `SELECT p.id, p.restaurant_id, p.nome, p.preco_centavos, p.promocao_centavos, p.ativo, c.nome AS categoria
+       FROM products p LEFT JOIN categories c ON c.id = p.category_id
+       WHERE p.restaurant_id = $1 ORDER BY p.nome`,
     [restaurantId],
   );
   const sizes = await client.query(
@@ -119,6 +122,7 @@ async function loadMenu(client, restaurantId) {
       : null;
     return {
       id: p.id, restaurantId: p.restaurant_id, nome: p.nome, ativo: p.ativo,
+      categoria: p.categoria || 'Cardápio',
       preco: p.promocao_centavos !== null && p.promocao_centavos !== undefined ? p.promocao_centavos : p.preco_centavos,
       precosPorTamanho,
       sabores: flavors.rows.filter((f) => f.product_id === p.id).map((f) => f.nome),
@@ -127,6 +131,43 @@ async function loadMenu(client, restaurantId) {
     };
   });
   return { restaurantId, produtos };
+}
+
+/**
+ * Cria o pedido do WhatsApp a partir do carrinho já validado (itens e
+ * totais recalculados no servidor a partir do cardápio real). Devolve
+ * { pedido, total_centavos }. O chamador decide quando chamar: só após
+ * a confirmação do cliente no chatbot.
+ */
+async function criarPedidoWhatsApp(client, { restaurantId, customerId, carrinho, tipo, endereco, nomeCliente }) {
+  const menu = await loadMenu(client, restaurantId);
+  const rest = await client.query('SELECT taxa_entrega_centavos FROM restaurants WHERE id = $1', [restaurantId]);
+  const pedido = {
+    restaurantId,
+    itens: carrinho.map((it) => ({ ...it, adicionais: it.adicionais || [] })),
+    taxaEntrega: tipo === 'retirada' ? 0 : rest.rows[0].taxa_entrega_centavos,
+    desconto: 0,
+  };
+  const calc = domain.calcularTotalPeloCardapio(pedido, menu);
+  const num = await client.query('SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM orders WHERE restaurant_id = $1', [restaurantId]);
+  const subtotal = calc.itens.reduce((s, i) => s + i.subtotal, 0);
+  const order = await client.query(
+    `INSERT INTO orders (restaurant_id, customer_id, numero, status, tipo, nome_cliente, endereco_entrega, subtotal_centavos, taxa_entrega_centavos, desconto_centavos, total_centavos, status_pagamento)
+     VALUES ($1,$2,$3,'novo',$4,$5,$6,$7,0,$8,'pendente') RETURNING *`,
+    [restaurantId, customerId, num.rows[0].n, tipo, nomeCliente || null, endereco || null,
+     subtotal, pedido.taxaEntrega, calc.total],
+  );
+  for (let i = 0; i < calc.itens.length; i++) {
+    const item = calc.itens[i];
+    const origem = carrinho[i] || {};
+    await client.query(
+      `INSERT INTO order_items (restaurant_id, order_id, product_id, nome_produto, tamanho, sabor, sabores, adicionais, quantidade, preco_unitario_centavos, subtotal_centavos)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [restaurantId, order.rows[0].id, item.produtoId, item.nome, origem.tamanho || null, origem.sabor || null,
+       origem.sabores || null, JSON.stringify(item.adicionais || []), item.quantidade, item.precoUnitario, item.subtotal],
+    );
+  }
+  return { pedido: order.rows[0], total_centavos: calc.total };
 }
 
 function createApp(pool, options = {}) {
@@ -897,10 +938,14 @@ function createApp(pool, options = {}) {
         });
         if (!restaurant) continue;
         const restaurantId = restaurant.restaurant_id;
+        const nomePerfil = (value.contacts && value.contacts[0] && value.contacts[0].profile && value.contacts[0].profile.name) || null;
         for (const msg of value.messages || []) {
           if (msg.type !== 'text' || !msg.text || !msg.text.body) continue;
           const texto = msg.text.body;
           const waId = String(msg.from || '').replace(/\D/g, '');
+          // 1) Processa a conversa (transação): carrega/cria o estado,
+          //    roda o chatbot e, só após a confirmação do cliente, cria
+          //    o pedido com os totais do cardápio real.
           const resultado = await withSession(pool, { restaurantId, isSuperAdmin: false, sessionTokenHash: '' }, async (client) => {
             let customerId = null;
             if (waId) {
@@ -910,41 +955,81 @@ function createApp(pool, options = {}) {
                 [restaurantId, waId],
               );
               customerId = c.rows[0] ? c.rows[0].id : (await client.query('SELECT id FROM customers WHERE restaurant_id = $1 AND whatsapp = $2', [restaurantId, waId])).rows[0].id;
+              if (nomePerfil) {
+                await client.query('UPDATE customers SET nome = COALESCE(nome, $1) WHERE restaurant_id = $2 AND whatsapp = $3', [nomePerfil, restaurantId, waId]);
+              }
             }
+            const convRow = await client.query(
+              `INSERT INTO wa_conversations (restaurant_id, whatsapp) VALUES ($1,$2)
+               ON CONFLICT (restaurant_id, whatsapp) DO NOTHING RETURNING *`,
+              [restaurantId, waId],
+            );
+            const conversaAtual = convRow.rows[0] || (await client.query(
+              'SELECT * FROM wa_conversations WHERE restaurant_id = $1 AND whatsapp = $2', [restaurantId, waId])).rows[0];
             const menu = await loadMenu(client, restaurantId);
-            const parsed = wa.parsePedido(texto, menu);
-            if (!parsed.valido || parsed.itens.length === 0) {
+            const restRow = await client.query('SELECT nome, taxa_entrega_centavos, pedido_minimo_centavos, aceita_retirada FROM restaurants WHERE id = $1', [restaurantId]);
+            const restaurante = restRow.rows[0];
+            const saida = chatbot.processarMensagem({
+              texto, textoOriginal: texto,
+              conversa: {
+                estado: conversaAtual.estado, carrinho: conversaAtual.carrinho,
+                endereco: conversaAtual.endereco, tipo: conversaAtual.tipo,
+                nome_cliente: conversaAtual.nome_cliente || nomePerfil,
+              },
+              menu: { restaurantId, nome: restaurante.nome, produtos: menu.produtos },
+              restaurante,
+            });
+            let pedidoCriado = null;
+            if (saida.acao === 'criar_pedido') {
+              const out = await criarPedidoWhatsApp(client, {
+                restaurantId, customerId, carrinho: saida.conversa.carrinho,
+                tipo: saida.conversa.tipo, endereco: saida.conversa.endereco,
+                nomeCliente: saida.conversa.nome_cliente,
+              });
+              pedidoCriado = out.pedido;
+              await client.query(
+                `INSERT INTO notifications (restaurant_id, order_id, customer_id, tipo, canal, status) VALUES ($1,$2,$3,'pedido_recebido','whatsapp','pendente')`,
+                [restaurantId, pedidoCriado.id, customerId],
+              );
+            } else if (!saida.entendido) {
               await client.query(
                 `INSERT INTO notifications (restaurant_id, customer_id, tipo, canal, status) VALUES ($1,$2,'nao_entendido','whatsapp','pendente')`,
                 [restaurantId, customerId],
               );
-              return { recebido: true, entendido: false };
             }
-            const rest = await client.query('SELECT taxa_entrega_centavos FROM restaurants WHERE id = $1', [restaurantId]);
-            const pedido = { restaurantId, itens: parsed.itens.map((it) => ({ ...it, adicionais: [] })), taxaEntrega: rest.rows[0].taxa_entrega_centavos, desconto: 0 };
-            const calc = domain.calcularTotalPeloCardapio(pedido, menu);
-            const num = await client.query('SELECT COALESCE(MAX(numero), 0) + 1 AS n FROM orders WHERE restaurant_id = $1', [restaurantId]);
-            const subtotal = calc.itens.reduce((s, i) => s + i.subtotal, 0);
-            const order = await client.query(
-              `INSERT INTO orders (restaurant_id, customer_id, numero, status, tipo, nome_cliente, subtotal_centavos, taxa_entrega_centavos, desconto_centavos, total_centavos, status_pagamento)
-               VALUES ($1,$2,$3,'novo','entrega',$4,$5,$6,0,$7,'pendente') RETURNING *`,
-              [restaurantId, customerId, num.rows[0].n, null, subtotal, pedido.taxaEntrega, calc.total],
-            );
-            for (const item of calc.itens) {
-              await client.query(
-                `INSERT INTO order_items (restaurant_id, order_id, product_id, nome_produto, tamanho, sabor, sabores, adicionais, quantidade, preco_unitario_centavos, subtotal_centavos)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-                [restaurantId, order.rows[0].id, item.produtoId, item.nome, item.tamanho || null, item.sabor || null,
-                 item.sabores || null, JSON.stringify(item.adicionais || []), item.quantidade, item.precoUnitario, item.subtotal],
-              );
-            }
+            const novaConversa = (saida.acao === 'criar_pedido' || saida.acao === 'limpar')
+              ? chatbot.conversaVazia()
+              : saida.conversa;
             await client.query(
-              `INSERT INTO notifications (restaurant_id, order_id, customer_id, tipo, canal, status) VALUES ($1,$2,$3,'pedido_recebido','whatsapp','pendente')`,
-              [restaurantId, order.rows[0].id, customerId],
+              `UPDATE wa_conversations SET estado = $1, carrinho = $2::jsonb, endereco = $3, tipo = $4, nome_cliente = $5, updated_at = now()
+               WHERE restaurant_id = $6 AND whatsapp = $7`,
+              [novaConversa.estado, JSON.stringify(novaConversa.carrinho), novaConversa.endereco, novaConversa.tipo, novaConversa.nome_cliente, restaurantId, waId],
             );
-            return { recebido: true, entendido: true, pedido_id: order.rows[0].id, numero: order.rows[0].numero, total_centavos: calc.total };
+            return { recebido: true, entendido: saida.entendido, acao: saida.acao, pedido: pedidoCriado, resposta: saida.resposta };
           });
-          processados.push(resultado);
+          // 2) Responde ao cliente (fora da transação; falha no envio não
+          //    recria o pedido nem devolve erro à Meta).
+          let resposta = resultado.resposta;
+          if (resultado.acao === 'criar_pedido' && resultado.pedido) {
+            const total = domain.formatarBRL(resultado.pedido.total_centavos);
+            resposta = `Pedido #${resultado.pedido.numero} confirmado! ✅\n\nTotal: ${total}\nPagamento pendente — o restaurante confirma o pagamento.\nObrigado! Qualquer coisa, é só chamar.`;
+          }
+          let enviado = false;
+          if (resposta && opts.waAccessToken) {
+            try {
+              await wa.enviarMensagemTexto({ phoneNumberId, para: waId, texto: resposta, accessToken: opts.waAccessToken });
+              enviado = true;
+            } catch (err) {
+              console.error('[whatsapp] falha ao responder', waId, err.message);
+              await withSession(pool, { restaurantId, isSuperAdmin: false, sessionTokenHash: '' }, async (client) => {
+                await client.query(
+                  `INSERT INTO notifications (restaurant_id, order_id, tipo, canal, status) VALUES ($1,$2,'resposta_falhou','whatsapp','falhou')`,
+                  [restaurantId, resultado.pedido ? resultado.pedido.id : null],
+                );
+              }).catch(() => {});
+            }
+          }
+          processados.push({ recebido: true, entendido: resultado.entendido, acao: resultado.acao, pedido_numero: resultado.pedido ? resultado.pedido.numero : null, resposta_enviada: enviado });
         }
       }
     }

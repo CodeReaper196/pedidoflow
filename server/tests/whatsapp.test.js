@@ -1,10 +1,11 @@
 'use strict';
 // PedidoFlow — produção — testes do webhook WhatsApp Cloud API.
 // Cobre: verificação hub.challenge (token certo/errado), assinatura
-// HMAC inválida rejeitada, mensagem válida criando pedido real no
-// tenant certo, mensagem sem produto registrado como não entendida,
-// e webhook sem segredo configurado (503). Nada é enviado à Meta
-// nestes testes (sem token de acesso configurado).
+// HMAC inválida rejeitada, fluxo de conversa completo (pedido →
+// finalizar → entrega → endereço → confirmação → pedido real no
+// tenant certo, só após o "sim"), mensagem sem produto registrada
+// como não entendida, e webhook sem segredo configurado (503).
+// Nada é enviado à Meta nestes testes (sem token de acesso configurado).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -77,15 +78,33 @@ test('assinatura HMAC inválida ou ausente é rejeitada', async () => {
   assert.equal(adulterado.status, 200, 'assinatura válida passa');
 });
 
-test('mensagem de pedido válida cria pedido real no tenant certo, com total do cardápio', async () => {
-  const body = webhookBody('5511999999999', '5511988887777', 'quero uma pizza grande de calabresa e uma coca');
-  const r = await postWebhook(body);
+test('fluxo de conversa cria o pedido só após a confirmação, com total do cardápio', async () => {
+  const from = '5511988887777';
+  // 1) pedido direto: entra no carrinho, sem criar pedido ainda.
+  let r = await postWebhook(webhookBody('5511999999999', from, 'quero uma pizza grande de calabresa e uma coca'));
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.processados.length, 1);
   assert.equal(r.body.processados[0].entendido, true);
-  assert.equal(r.body.processados[0].total_centavos, 4500 + 1399, 'grande R$ 45,00 + coca promocional R$ 13,99');
-  const pedidos = await req(ctx.baseUrl, 'GET', '/api/orders', { token: W.token });
+  assert.equal(r.body.processados[0].acao, 'nada');
+  assert.equal(r.body.processados[0].pedido_numero, null);
+  let pedidos = await req(ctx.baseUrl, 'GET', '/api/orders', { token: W.token });
+  assert.equal(pedidos.body.pedidos.length, 0, 'sem confirmação, nenhum pedido no painel');
+  // 2) finalizar → 3) entrega (1) → 4) endereço → 5) sim.
+  r = await postWebhook(webhookBody('5511999999999', from, 'finalizar'));
+  assert.equal(r.body.processados[0].acao, 'nada');
+  r = await postWebhook(webhookBody('5511999999999', from, '1'));
+  assert.equal(r.body.processados[0].acao, 'nada');
+  r = await postWebhook(webhookBody('5511999999999', from, 'Rua Teste, 123 - Centro'));
+  assert.equal(r.body.processados[0].acao, 'nada');
+  r = await postWebhook(webhookBody('5511999999999', from, 'sim'));
+  assert.equal(r.body.processados[0].acao, 'criar_pedido');
+  assert.equal(r.body.processados[0].pedido_numero, 1);
+  assert.equal(r.body.processados[0].resposta_enviada, false, 'sem WA_ACCESS_TOKEN nos testes, nada é enviado à Meta');
+  pedidos = await req(ctx.baseUrl, 'GET', '/api/orders', { token: W.token });
   assert.equal(pedidos.body.pedidos.length, 1);
+  assert.equal(pedidos.body.pedidos[0].total_centavos, 4500 + 1399, 'grande R$ 45,00 + coca promocional R$ 13,99 (taxa 0 no restaurante de teste)');
+  assert.equal(pedidos.body.pedidos[0].tipo, 'entrega');
+  assert.equal(pedidos.body.pedidos[0].endereco_entrega, 'Rua Teste, 123 - Centro');
   assert.equal(pedidos.body.pedidos[0].status_pagamento, 'pendente', 'pedido via WhatsApp nasce com pagamento pendente');
   const clientes = await req(ctx.baseUrl, 'GET', '/api/customers', { token: W.token });
   assert.equal(clientes.body.clientes.length, 1);
