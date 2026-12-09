@@ -1,0 +1,96 @@
+# PedidoFlow — repositório local (MVP)
+
+SaaS multi-tenant de pedidos para restaurantes via WhatsApp, em PT-BR e BRL.
+Custo até aqui: **R$ 0,00** — nenhuma conta criada, nenhum serviço pago ativado,
+nenhum pacote instalado (zero dependências externas).
+
+> Este repositório é o **código de domínio + integração WhatsApp + schema**.
+> O aplicativo navegável (dashboard, cardápio, pedidos, KDS, Super Admin e
+> simulador de WhatsApp) foi entregue como artefato hospedado dentro do Muse
+> (`pedidoflow`). Não há URL pública nem repositório GitHub nesta entrega.
+
+## Como rodar
+
+Pré-requisito: Node.js 24+ (sem `npm install` — não há dependências).
+
+```bash
+cd ~/workspace/pedidoflow/code
+npm test        # node --test "tests/*.test.js" (testes de domínio e WhatsApp)
+npm run build   # node --check src/domain.js && node --check src/whatsapp.js
+```
+
+## Estrutura
+
+```
+pedidoflow/code/
+├── package.json          # Node 24, sem dependências, scripts test/build
+├── README.md
+├── .gitignore
+├── src/
+│   ├── domain.js         # total, validação contra cardápio, regra PIX, tenant isolation
+│   ├── whatsapp.js       # parser de linguagem natural, payload Cloud API, HMAC do webhook
+│   └── schema.sql        # schema PostgreSQL multi-tenant (espelho de migrations/001)
+├── migrations/
+│   └── 001_init.sql      # migration 001 — schema + políticas RLS por tenant
+└── tests/
+    ├── domain.test.js    # total, desconto, inativo, tamanho inválido, PIX, tenant
+    └── whatsapp.test.js  # parser, meio a meio, payload, HMAC, verificação webhook
+```
+
+## Regras de domínio implementadas (e testadas)
+
+- **Total em centavos**: itens + adicionais + taxa de entrega − desconto, nunca negativo.
+- **Preço nunca inventado**: o total é calculado a partir do cardápio real
+  (preço por tamanho); preço vindo do cliente é ignorado.
+- **Validação**: produto ativo, tamanho/sabor/adicional existentes, quantidade ≥ 1.
+- **PIX**: pedido PIX só entra em produção após pagamento `confirmado` ou
+  `aprovado_manualmente`. Dinheiro e cartão na entrega entram conforme a
+  configuração do restaurante. Comprovante enviado pelo cliente **não** é
+  prova de pagamento.
+- **Tenant isolation**: toda função recebe `restaurantId` e rejeita dados de
+  outro restaurante; no banco, RLS por `restaurant_id` (ver `migrations/001_init.sql`).
+- **WhatsApp**: parser determinístico (ex.: “quero uma pizza grande de
+  calabresa e uma coca” → itens estruturados, validados contra o cardápio),
+  suporte a meio a meio, montagem do payload
+  `POST graph.facebook.com/<phone_number_id>/messages` **sem enviar nada**,
+  e validação HMAC (`X-Hub-Signature-256`) do webhook.
+  **Nenhum token é versionado**: token real vive só em variável de ambiente.
+
+## Arquitetura escolhida (produção futura)
+
+- **Front + API**: Next.js (TypeScript) — deploy em Vercel.
+- **Banco + Auth + Storage**: Supabase Free (Postgres, RLS, Auth).
+- **WhatsApp**: Meta WhatsApp Cloud API oficial (nunca automação não oficial).
+
+### Ressalvas verificadas (09/12/2026, ver `../research_notes/pedidoflow-free-tiers.md`)
+
+- **Vercel Hobby proíbe uso comercial** (receber pagamentos, anunciar
+  produto/serviço). Para um SaaS cobrando restaurantes, o correto seria o
+  Pro (US$ 20/mês) ou alternativa comercialmente permitida (Netlify Free ou
+  Cloudflare Pages). O Hobby serve para MVP de demonstração/teste, não para
+  produção comercial.
+- **Supabase Free pausa após 1 semana de inatividade** e não tem backup
+  automático (500 MB de banco, 50 mil MAU de Auth, 1 GB de storage).
+- **WhatsApp em produção cobra por mensagem** no Brasil (utility/service
+  US$ 0,0068; marketing US$ 0,0625, desde 01/10/2026), após 1.000 mensagens
+  de serviço gratuitas/mês/número. Número de teste: até 5 destinatários.
+
+## O que falta para produção (depende do dono)
+
+1. **Contas do dono** (o agente não cria contas com dados do dono):
+   GitHub, Vercel e Supabase (todas gratuitas, sem cartão, para o MVP).
+2. **WhatsApp ao vivo**: conta Meta Developer, Business Portfolio,
+   verificação empresarial (2–7 dias úteis), número comercial por
+   restaurante e forma de pagamento na Meta; depois configurar
+   `phone_number_id` + token permanente (System User) por restaurante.
+3. Aplicar `migrations/001_init.sql` no banco Supabase/Neon, ligar o
+   front Next.js a esse schema e apontar o webhook HTTPS para a API.
+4. Decisão comercial: manter o MVP como demonstração gratuita ou migrar
+   a hospedagem para plano comercialmente permitido / pago (ver ressalvas).
+
+## Status
+
+- Código de domínio, integração WhatsApp, schema e testes: **implementado e testado localmente**.
+- Banco provisionado: **não** (nenhuma conta criada).
+- Deploy público: **não** (nenhuma URL inventada).
+- GitHub: **não** (repositório apenas local; sem remote, sem push).
