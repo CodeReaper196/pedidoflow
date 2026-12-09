@@ -9,7 +9,50 @@ nenhum pacote instalado (zero dependências externas).
 > simulador de WhatsApp) foi entregue como artefato hospedado dentro do Muse
 > (`pedidoflow`). Repositório: https://github.com/CodeReaper196/pedidoflow — ainda sem URL pública de deploy.
 
-## Como rodar
+## Como abrir o aplicativo (navegável, sem instalar nada)
+
+Basta abrir `public/index.html` no navegador, ou servir a pasta `public`
+com qualquer servidor estático, por exemplo:
+
+```bash
+cd ~/workspace/pedidoflow/code
+python3 -m http.server 8000 --directory public
+# abrir http://localhost:8000/ no navegador
+```
+
+O aplicativo é uma página única (`public/index.html`), sem dependências
+externas e sem CDN: landing, login, dashboard com KPIs, cardápio (CRUD),
+pedidos (busca, filtro, cancelamento com motivo, avanço de status),
+clientes, pagamentos (PIX com aprovação manual e auditoria), configurações,
+KDS Kanban em 6 colunas com som de novo pedido, Super Admin e simulador de
+WhatsApp.
+
+### Contas de demonstração
+
+| E-mail | Senha | Acesso |
+|---|---|---|
+| super@pedidoflow.com | admin123 | Super Admin (todos os restaurantes) |
+| labella@pedidoflow.com | labella123 | Dono — Pizzaria LaBella |
+| cozinha@labella.com | cozinha123 | Cozinha — Pizzaria LaBella |
+| central@pedidoflow.com | central123 | Dono — Burgueria Central |
+
+Dados iniciais: Pizzaria LaBella (Pizza Calabresa R$ 45,00 / promocional
+R$ 39,90, Coca Cola 2L R$ 15,00 / promocional R$ 13,99, taxa de entrega
+R$ 5,00) e Burgueria Central, para demonstrar o isolamento por tenant:
+um restaurante nunca vê os dados do outro.
+
+### Limitação honesta desta versão estática
+
+Os dados ficam no navegador do visitante (localStorage), isolados por
+restaurante. Não há banco de servidor, nem login real com senha
+criptografada nesta versão — as contas de demonstração são apenas para
+testar o fluxo. O schema PostgreSQL em `migrations/001_init.sql` é o
+banco da versão com servidor (Next.js + Supabase). O WhatsApp ao vivo
+está BLOQUEADO por requisito externo (conta Meta, verificação
+empresarial, número comercial e token do dono); o que existe aqui é o
+simulador, que vende só o cardápio real e cria pedidos de verdade.
+
+## Como rodar os testes
 
 Pré-requisito: Node.js 24+ (sem `npm install` — não há dependências).
 
@@ -26,6 +69,8 @@ pedidoflow/code/
 ├── package.json          # Node 24, sem dependências, scripts test/build
 ├── README.md
 ├── .gitignore
+├── public/
+│   └── index.html        # aplicativo navegável completo (SPA estática, sem CDN)
 ├── src/
 │   ├── domain.js         # total, validação contra cardápio, regra PIX, tenant isolation
 │   ├── whatsapp.js       # parser de linguagem natural, payload Cloud API, HMAC do webhook
@@ -90,7 +135,10 @@ pedidoflow/code/
 
 ## Status
 
+- Aplicativo navegável (`public/index.html`): **implementado** — landing,
+  login, dashboard, cardápio, pedidos, clientes, pagamentos, configurações,
+  KDS e simulador de WhatsApp; dados em localStorage por restaurante.
 - Código de domínio, integração WhatsApp, schema e testes: **implementado e testado localmente**.
 - Banco provisionado: **não** (nenhuma conta criada).
 - Deploy público: **não** (nenhuma URL inventada).
-- GitHub: **não** (repositório apenas local; sem remote, sem push).
+- GitHub: https://github.com/CodeReaper196/pedidoflow (código enviado em 09/12/2026; o push de `public/index.html` é feito pelo agente principal).

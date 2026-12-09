@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PedidoFlow — Pedidos pelo WhatsApp para restaurantes</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f4f6f8;color:#1c2530;line-height:1.45}
+a{color:#0b7a4b}
+header{background:#0b7a4b;color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+header h1{font-size:20px}
+header .sub{font-size:13px;opacity:.9}
+main{max-width:1180px;margin:0 auto;padding:18px}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:16px}
+.card h2{font-size:18px;margin-bottom:10px}
+.card h3{font-size:15px;margin:12px 0 8px}
+.btn{background:#0b7a4b;color:#fff;border:0;border-radius:8px;padding:9px 14px;cursor:pointer;font-size:14px;margin:2px}
+.btn:hover{background:#09663f}
+.btn.secondary{background:#e2e8f0;color:#1c2530}
+.btn.danger{background:#c0392b}
+.btn.small{padding:5px 9px;font-size:13px}
+.btn:disabled{background:#94a3b8;cursor:not-allowed}
+input,select,textarea{width:100%;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;margin:4px 0 10px;background:#fff}
+label{font-size:13px;font-weight:600;color:#334155}
+.grid{display:grid;gap:12px}
+.g2{grid-template-columns:repeat(2,1fr)}
+.g3{grid-template-columns:repeat(3,1fr)}
+.g4{grid-template-columns:repeat(4,1fr)}
+.g6{grid-template-columns:repeat(6,1fr)}
+@media(max-width:900px){.g4,.g6{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:560px){.g2,.g3,.g4,.g6{grid-template-columns:1fr}}
+.kpi{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px}
+.kpi .n{font-size:26px;font-weight:700;color:#0b7a4b}
+.kpi .l{font-size:13px;color:#64748b}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{border-bottom:1px solid #e2e8f0;padding:8px;text-align:left;vertical-align:top}
+th{background:#f8fafc}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700}
+.b-novo{background:#fef3c7;color:#92400e}.b-confirmado{background:#dbeafe;color:#1e40af}
+.b-preparando{background:#e0e7ff;color:#3730a3}.b-pronto{background:#dcfce7;color:#166534}
+.b-saiu{background:#cffafe;color:#155e75}.b-concluido{background:#dcfce7;color:#166534}
+.b-cancelado{background:#fee2e2;color:#991b1b}
+.b-pendente{background:#fef3c7;color:#92400e}.b-pago{background:#dcfce7;color:#166534}.b-recusado{background:#fee2e2;color:#991b1b}
+nav.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
+nav.tabs button{background:#fff;border:1px solid #cbd5e1;border-radius:999px;padding:8px 14px;cursor:pointer;font-size:14px}
+nav.tabs button.active{background:#0b7a4b;color:#fff;border-color:#0b7a4b}
+.alert{background:#fff7ed;border:1px solid #fdba74;color:#7c2d12;border-radius:10px;padding:12px;margin-bottom:16px}
+.alert.red{background:#fef2f2;border-color:#fca5a5;color:#7f1d1d}
+.alert.green{background:#f0fdf4;border-color:#86efac;color:#14532d}
+.chat{border:1px solid #e2e8f0;border-radius:12px;background:#eef7f1;padding:12px;max-height:420px;overflow:auto}
+.msg{max-width:85%;padding:9px 12px;border-radius:12px;margin:6px 0;white-space:pre-line;font-size:14px}
+.msg.bot{background:#fff;margin-right:auto;border:1px solid #e2e8f0}
+.msg.user{background:#dcf8c6;margin-left:auto}
+.muted{color:#64748b;font-size:13px}
+.flex{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+footer{max-width:1180px;margin:0 auto;padding:10px 18px 30px;color:#64748b;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>🍕 PedidoFlow</h1><div class="sub">Pedidos pelo WhatsApp para restaurantes — PT-BR · BRL · R$ 0,00</div></div>
+  <div id="sessionBox"></div>
+</header>
+<main id="app"></main>
+<footer>PedidoFlow MVP — aplicativo estático de demonstração. Os dados ficam no navegador do visitante (localStorage), isolados por restaurante. O schema PostgreSQL da versão com servidor está em <code>migrations/001_init.sql</code>. O WhatsApp ao vivo está BLOQUEADO por requisito externo (conta Meta, verificação empresarial, número comercial e token do dono) — o que existe aqui é um simulador.</footer>
+<script>
+'use strict';
+/* PedidoFlow — SPA estática, sem dependências externas e sem rede.
+   Valores em CENTAVOS. Preço nunca é inventado: tudo vem do cardápio do restaurante. */
+const LS_KEY='pedidoflow_v1';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=c=>((c||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const uid=()=> 'id'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const nowISO=()=>new Date().toISOString();
+const hora=iso=>new Date(iso).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+let DB=null, session=null, tab='dashboard', waCart=[], waLog=[], waStep='inicio', waTipo='entrega', waPagamento='pix', waNome='', waEndereco='', waTroco='', orderFilter='todos', orderSearch='', soundOn=true;
+
+function seed(){
+  return {
+    users:[
+      {email:'super@pedidoflow.com',senha:'admin123',role:'superadmin',name:'Super Admin',restaurantId:null},
+      {email:'labella@pedidoflow.com',senha:'labella123',role:'owner',name:'Dono — LaBella',restaurantId:'labella'},
+      {email:'cozinha@labella.com',senha:'cozinha123',role:'kitchen',name:'Cozinha — LaBella',restaurantId:'labella'},
+      {email:'central@pedidoflow.com',senha:'central123',role:'owner',name:'Dono — Burgueria Central',restaurantId:'central'}
+    ],
+    restaurants:[
+      {id:'labella',name:'Pizzaria LaBella',active:true,open:'18:00',close:'23:00',prepMin:30,deliveryFee:500,minOrder:2000,pixKey:'contato@pizzarialabella.com.br',pixInstructions:'Envie o PIX para a chave acima e aguarde a confirmação manual pelo restaurante.'},
+      {id:'central',name:'Burgueria Central',active:true,open:'11:00',close:'22:00',prepMin:20,deliveryFee:400,minOrder:1500,pixKey:'pix@burgueriacentral.com.br',pixInstructions:'Envie o PIX para a chave acima e aguarde a confirmação manual pelo restaurante.'}
+    ],
+    categories:[
+      {id:'cat-pizzas',restaurantId:'labella',name:'Pizzas'},
+      {id:'cat-bebidas',restaurantId:'labella',name:'Bebidas'},
+      {id:'cat-lanches',restaurantId:'central',name:'Lanches'},
+      {id:'cat-bebidas-c',restaurantId:'central',name:'Bebidas'}
+    ],
+    products:[
+      {id:'prod-calabresa',restaurantId:'labella',categoryId:'cat-pizzas',name:'Pizza Calabresa',description:'Molho de tomate, mussarela, calabresa e cebola.',price:4500,promoPrice:3990,active:true,isPizza:true,sizes:[{name:'Pequena',extra:0},{name:'Média',extra:0},{name:'Grande',extra:1000}],flavors:['Calabresa','Mussarela','Portuguesa'],crusts:['Tradicional','Catupiry','Cheddar'],toppings:[{name:'Catupiry',price:500},{name:'Cheddar',price:600},{name:'Bacon',price:700}]},
+      {id:'prod-coca',restaurantId:'labella',categoryId:'cat-bebidas',name:'Coca Cola 2L',description:'Refrigerante Coca Cola, garrafa de 2 litros.',price:1500,promoPrice:1399,active:true,isPizza:false,sizes:[],flavors:[],crusts:[],toppings:[]},
+      {id:'prod-xburguer',restaurantId:'central',categoryId:'cat-lanches',name:'X-Burguer',description:'Pão, hambúrguer, queijo, alface e tomate.',price:2500,promoPrice:0,active:true,isPizza:false,sizes:[],flavors:[],crusts:[],toppings:[{name:'Bacon',price:500},{name:'Ovo',price:300}]},
+      {id:'prod-refri',restaurantId:'central',categoryId:'cat-bebidas-c',name:'Refrigerante Lata',description:'Lata 350 ml.',price:600,promoPrice:0,active:true,isPizza:false,sizes:[],flavors:[],crusts:[],toppings:[]}
+    ],
+    customers:[{id:'cli-roberto',restaurantId:'labella',name:'Roberto',phone:'(11) 99999-0001',address:'Rua das Pizzas, 123',total:4490,orders:1}],
+    orders:[{id:'ord-1',restaurantId:'labella',number:1,customerName:'Roberto',phone:'(11) 99999-0001',address:'Rua das Pizzas, 123',type:'entrega',items:[{productId:'prod-calabresa',name:'Pizza Calabresa',qty:1,size:'Média',flavor:'Calabresa',toppings:[],unitPrice:3990,subtotal:3990}],subtotal:3990,deliveryFee:500,discount:0,total:4490,paymentMethod:'cartao',paymentStatus:'pago',changeFor:0,status:'concluido',notes:'',cancelReason:'',createdAt:'2026-12-09T12:40:00'}],
+    paymentEvents:[{id:'pe-1',restaurantId:'labella',orderId:'ord-1',orderNumber:1,type:'pagamento_confirmado',note:'Cartão na entrega — pago.',at:'2026-12-09T12:40:00'}],
+    notifications:[]
+  };
+}
+function save(){ localStorage.setItem(LS_KEY, JSON.stringify(DB)); }
+function load(){ try{ DB=JSON.parse(localStorage.getItem(LS_KEY))||seed(); }catch(e){ DB=seed(); } if(!DB.users) DB=seed(); save(); }
+function R(){ return DB.restaurants.find(r=>r.id===session.restaurantId); }
+function cats(rid){ return DB.categories.filter(c=>c.restaurantId===rid); }
+function prods(rid){ return DB.products.filter(p=>p.restaurantId===rid); }
+function ordersOf(rid){ return DB.orders.filter(o=>o.restaurantId===rid).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)); }
+function effPrice(p){ return p.promoPrice>0?p.promoPrice:p.price; }
+function statusLabel(s){ return {novo:'Novo',confirmado:'Confirmado',preparando:'Preparando',pronto:'Pronto',saiu:'Saiu p/ entrega',concluido:'Concluído',cancelado:'Cancelado'}[s]||s; }
+function statusClass(s){ return 'b-'+s; }
+function payLabel(m){ return {pix:'PIX',dinheiro:'Dinheiro',cartao:'Cartão na entrega'}[m]||m; }
+function payStatusLabel(s){ return {pendente:'Pendente',pago:'Pago',recusado:'Recusado'}[s]||s; }
+function beep(){ if(!soundOn) return; try{ const ctx=new (window.AudioContext||window.webkitAudioContext)(); const o=ctx.createOscillator(),g=ctx.createGain(); o.connect(g); g.connect(ctx.destination); o.frequency.value=880; g.gain.value=0.08; o.start(); o.stop(ctx.currentTime+0.25);}catch(e){} }
+function logPay(rid,order,type,note){ DB.paymentEvents.unshift({id:uid(),restaurantId:rid,orderId:order.id,orderNumber:order.number,type,note,at:nowISO()}); }
+function canEnterProduction(o){ if(o.paymentMethod==='pix' && o.paymentStatus!=='pago') return false; return true; }
+function calcCart(items,rid){
+  const r=R()||DB.restaurants.find(x=>x.id===rid);
+  let sub=0; items.forEach(it=>{ sub+=it.subtotal; });
+  const fee = items.length? (r?r.deliveryFee:0):0;
+  return {subtotal:sub, deliveryFee:fee, total:sub+fee};
+}
+function nextOrderNumber(rid){ return (DB.orders.filter(o=>o.restaurantId===rid).reduce((m,o)=>Math.max(m,o.number||0),0))+1; }
+/* ---------- Autenticação e shell ---------- */
+function doLogin(e){
+  e.preventDefault();
+  const email=$('#loginEmail').value.trim().toLowerCase(), senha=$('#loginSenha').value;
+  const u=DB.users.find(x=>x.email===email && x.senha===senha);
+  if(!u){ $('#loginMsg').innerHTML='<div class="alert red">E-mail ou senha inválidos. Use uma conta de demonstração abaixo.</div>'; return; }
+  session={email:u.email,name:u.name,role:u.role,restaurantId:u.restaurantId};
+  tab = u.role==='kitchen' ? 'cozinha' : 'dashboard';
+  waLog=[]; waCart=[]; waStep='inicio';
+  render();
+}
+function logout(){ session=null; render(); }
+function setRestaurant(rid){ session.restaurantId=rid; tab='dashboard'; render(); }
+
+function render(){
+  const app=$('#app'), box=$('#sessionBox');
+  if(!session){
+    box.innerHTML='';
+    app.innerHTML = `
+    <div class="card"><h2>Peça pelo WhatsApp. Sem fila, sem erro de anotação.</h2>
+    <p>O PedidoFlow automatiza o pedido completo pelo WhatsApp: cardápio real, pedido, pagamento e cozinha. Cada restaurante tem seu próprio cardápio, clientes, pedidos e configurações — sem ver os dados dos outros.</p>
+    <p class="muted">Demonstração com dados no navegador. Faça login com uma conta de demonstração para entrar no painel.</p></div>
+    <div class="alert red"><strong>WhatsApp ao vivo: BLOQUEADO (requisito externo).</strong> A conexão real com a API oficial da Meta exige conta Meta do dono, verificação empresarial, número comercial por restaurante e token permanente. Aqui funciona o <strong>simulador de WhatsApp</strong>, que vende só o cardápio real e cria pedidos de verdade no painel.</div>
+    <div class="grid g2">
+      <div class="card"><h2>Entrar</h2><div id="loginMsg"></div>
+        <form onsubmit="doLogin(event)">
+          <label>E-mail</label><input id="loginEmail" type="email" required value="labella@pedidoflow.com">
+          <label>Senha</label><input id="loginSenha" type="password" required value="labella123">
+          <button class="btn" type="submit">Entrar no painel</button>
+        </form></div>
+      <div class="card"><h2>Contas de demonstração</h2>
+        <table><tr><th>Conta</th><th>Senha</th><th>Acesso</th></tr>
+        <tr><td>super@pedidoflow.com</td><td>admin123</td><td>Super Admin (todos os restaurantes)</td></tr>
+        <tr><td>labella@pedidoflow.com</td><td>labella123</td><td>Dono — Pizzaria LaBella</td></tr>
+        <tr><td>cozinha@labella.com</td><td>cozinha123</td><td>Cozinha — Pizzaria LaBella</td></tr>
+        <tr><td>central@pedidoflow.com</td><td>central123</td><td>Dono — Burgueria Central</td></tr></table>
+        <p class="muted">Troque de conta para ver o isolamento por restaurante: a Burgueria Central não vê os pedidos da LaBella, e vice-versa.</p>
+        <button class="btn secondary" onclick="fillLogin('super@pedidoflow.com','admin123')">Usar Super Admin</button>
+        <button class="btn secondary" onclick="fillLogin('central@pedidoflow.com','central123')">Usar Burgueria Central</button>
+      </div>
+    </div>`;
+    return;
+  }
+  box.innerHTML = '<span>'+esc(session.name)+' · '+esc(session.role==='superadmin'?'Super Admin':session.role==='kitchen'?'Cozinha':'Restaurante')+'</span> <button class="btn secondary small" onclick="logout()">Sair</button>';
+  if(session.role==='superadmin' && !session.restaurantId){
+    app.innerHTML = renderSuperAdmin(); return;
+  }
+  const r=R(); if(!r){ session.restaurantId=null; render(); return; }
+  const tabs = session.role==='kitchen'
+    ? [['pedidos','Pedidos'],['cozinha','Cozinha']]
+    : [['dashboard','Visão geral'],['pedidos','Pedidos'],['cozinha','Cozinha'],['cardapio','Cardápio'],['clientes','Clientes'],['pagamentos','Pagamentos'],['whatsapp','WhatsApp'],['config','Configurações'],['superadmin','Super Admin']];
+  let html = '<div class="card"><h2>'+esc(r.name)+'</h2><p class="muted">Aberto das '+esc(r.open)+' às '+esc(r.close)+' · Preparo médio '+r.prepMin+' min · Taxa de entrega '+fmt(r.deliveryFee)+' · Pedido mínimo '+fmt(r.minOrder)+'</p></div>';
+  html += '<div class="alert red"><strong>WhatsApp ao vivo: BLOQUEADO (requisito externo).</strong> Conta Meta, verificação empresarial, número comercial e token do dono. Use a aba <strong>WhatsApp</strong> para o simulador.</div>';
+  html += '<nav class="tabs">'+tabs.map(t=>'<button class="'+(tab===t[0]?'active':'')+'" onclick="goTab(\''+t[0]+'\')">'+t[1]+'</button>').join('')+'</nav>';
+  html += '<div id="view">'+({dashboard:renderDashboard,pedidos:renderPedidos,cozinha:renderKDS,cardapio:renderCardapio,clientes:renderClientes,pagamentos:renderPagamentos,whatsapp:renderWhatsApp,config:renderConfig,superadmin:renderSuperAdmin}[tab]||renderDashboard)()+'</div>';
+  app.innerHTML = html;
+}
+function goTab(t){ tab=t; render(); }
+function fillLogin(e,s){ const a=$('#loginEmail'),b=$('#loginSenha'); if(a){a.value=e;b.value=s;} }
+
+/* ---------- Dashboard ---------- */
+/* ---------- Cardápio ---------- */
+function renderCardapio(){
+  const rid=session.restaurantId;
+  let html='<div class="card"><h2>Cardápio</h2><p class="muted">Este é o cardápio real que o assistente do WhatsApp vende. Preços em centavos internamente, exibidos em R$.</p>';
+  html+='<h3>Nova categoria</h3><div class="flex"><input id="newCat" placeholder="Nome da categoria" style="max-width:300px"><button class="btn" onclick="addCategory()">Adicionar categoria</button></div>';
+  html+='<h3>Novo produto</h3><div class="grid g3"><div><label>Nome</label><input id="npName" placeholder="Ex.: Pizza Mussarela"></div><div><label>Categoria</label><select id="npCat">'+cats(rid).map(c=>'<option value="'+c.id+'">'+esc(c.name)+'</option>').join('')+'</select></div><div><label>Preço (R$)</label><input id="npPrice" type="number" step="0.01" min="0" value="29.90"></div></div><div class="grid g3"><div><label>Preço promocional (R$, 0 = sem promoção)</label><input id="npPromo" type="number" step="0.01" min="0" value="0"></div><div><label>É pizza?</label><select id="npPizza"><option value="0">Não</option><option value="1">Sim</option></select></div><div><label>Descrição</label><input id="npDesc" placeholder="Descrição do produto"></div></div><button class="btn" onclick="addProduct()">Adicionar produto</button></div>';
+  cats(rid).forEach(c=>{
+    html+='<div class="card"><h3>'+esc(c.name)+' <button class="btn small danger" onclick="delCategory(\''+c.id+'\')">Excluir categoria</button></h3>';
+    const ps=prods(rid).filter(p=>p.categoryId===c.id);
+    html+= ps.length? '<table><tr><th>Produto</th><th>Preço</th><th>Promo</th><th>Tamanhos / Sabores / Adicionais</th><th>Status</th><th>Ações</th></tr>'+ps.map(p=>'<tr><td><strong>'+esc(p.name)+'</strong><br><span class="muted">'+esc(p.description||'')+'</span></td><td><input style="width:110px" type="number" step="0.01" value="'+(p.price/100).toFixed(2)+'" onchange="setPrice(\''+p.id+'\',this.value,\'price\')"></td><td><input style="width:110px" type="number" step="0.01" value="'+((p.promoPrice||0)/100).toFixed(2)+'" onchange="setPrice(\''+p.id+'\',this.value,\'promo\')"></td><td>'+(p.sizes||[]).map(s=>esc(s.name)).join(', ')+(p.flavors&&p.flavors.length?'<br>Sabores: '+p.flavors.map(esc).join(', '):'')+(p.toppings&&p.toppings.length?'<br>Adicionais: '+p.toppings.map(t=>esc(t.name)+' '+fmt(t.price)).join(', '):'')+'</td><td>'+(p.active?'<span class="badge b-pago">Ativo</span>':'<span class="badge b-recusado">Inativo</span>')+'</td><td><button class="btn small secondary" onclick="toggleProduct(\''+p.id+'\')">'+(p.active?'Desativar':'Ativar')+'</button> <button class="btn small danger" onclick="delProduct(\''+p.id+'\')">Excluir</button></td></tr>').join('')+'</table>' : '<p class="muted">Sem produtos nesta categoria.</p>';
+    html+='</div>';
+  });
+  return html;
+}
+function addCategory(){ const n=$('#newCat').value.trim(); if(!n) return alert('Informe o nome da categoria.'); DB.categories.push({id:uid(),restaurantId:session.restaurantId,name:n}); save(); render(); }
+function delCategory(id){ if(!confirm('Excluir esta categoria? Os produtos ficam sem categoria.')) return; DB.categories=DB.categories.filter(c=>c.id!==id); DB.products.forEach(p=>{ if(p.categoryId===id) p.categoryId=''; }); save(); render(); }
+function addProduct(){
+  const name=$('#npName').value.trim(); if(!name) return alert('Informe o nome do produto.');
+  const price=Math.round(parseFloat($('#npPrice').value||'0')*100), promo=Math.round(parseFloat($('#npPromo').value||'0')*100);
+  const isPizza=$('#npPizza').value==='1';
+  DB.products.push({id:uid(),restaurantId:session.restaurantId,categoryId:$('#npCat').value,name,description:$('#npDesc').value.trim(),price,promoPrice:promo,active:true,isPizza,sizes:isPizza?[{name:'Pequena',extra:0},{name:'Média',extra:0},{name:'Grande',extra:1000}]:[],flavors:isPizza?['Calabresa','Mussarela','Portuguesa']:[],crusts:isPizza?['Tradicional','Catupiry']:[] ,toppings:isPizza?[{name:'Catupiry',price:500},{name:'Bacon',price:700}]:[]});
+  save(); render();
+}
+function setPrice(id,v,kind){ const p=DB.products.find(x=>x.id===id); if(!p) return; const c=Math.round(parseFloat(v||'0')*100); if(kind==='price') p.price=c; else p.promoPrice=c; save(); render(); }
+function toggleProduct(id){ const p=DB.products.find(x=>x.id===id); if(p){ p.active=!p.active; save(); render(); } }
+function delProduct(id){ if(!confirm('Excluir este produto?')) return; DB.products=DB.products.filter(p=>p.id!==id); save(); render(); }
+
+/* ---------- Pedidos ---------- */
+function renderPedidos(){
+  const rid=session.restaurantId;
+  let list=ordersOf(rid);
+  if(orderFilter!=='todos') list=list.filter(o=>o.status===orderFilter);
+  if(orderSearch) list=list.filter(o=>(o.customerName+' '+o.number+' '+o.phone).toLowerCase().includes(orderSearch.toLowerCase()));
+  let html='<div class="card"><h2>Pedidos</h2><div class="flex"><input id="ordSearch" placeholder="Buscar por cliente, nº ou telefone" style="max-width:320px" value="'+esc(orderSearch)+'" oninput="orderSearch=this.value;renderPedidosOnly()"><select id="ordFilter" style="max-width:200px" onchange="orderFilter=this.value;render()"><option value="todos">Todos os status</option>'+['novo','confirmado','preparando','pronto','saiu','concluido','cancelado'].map(s=>'<option value="'+s+'"'+(orderFilter===s?' selected':'')+'>'+statusLabel(s)+'</option>').join('')+'</select><button class="btn" onclick="goTab(\'whatsapp\')">Novo pedido (simulador)</button></div></div>';
+  if(!list.length) return html+'<div class="card"><p class="muted">Nenhum pedido com esse filtro.</p></div>';
+  list.forEach(o=>{
+    const blocked=o.paymentMethod==='pix' && o.paymentStatus!=='pago';
+    html+='<div class="card"><h3>Pedido #'+o.number+' — '+esc(o.customerName)+' <span class="badge '+statusClass(o.status)+'">'+statusLabel(o.status)+'</span> <span class="badge b-'+o.paymentStatus+'">'+payLabel(o.paymentMethod)+' · '+payStatusLabel(o.paymentStatus)+'</span></h3>'
+    +'<p class="muted">'+esc(o.type==='entrega'?'Entrega':'Retirada')+' · '+esc(o.phone)+' · '+esc(o.address||'—')+' · '+hora(o.createdAt)+'</p>'
+    +'<table><tr><th>Item</th><th>Qtd.</th><th>Preço unit.</th><th>Subtotal</th></tr>'+o.items.map(i=>'<tr><td>'+esc(i.name)+(i.size?' ('+esc(i.size)+')':'')+(i.flavor?' — '+esc(i.flavor):'')+(i.toppings&&i.toppings.length?' + '+i.toppings.map(esc).join(', '):'')+'</td><td>'+i.qty+'</td><td>'+fmt(i.unitPrice)+'</td><td>'+fmt(i.subtotal)+'</td></tr>').join('')+'</table>'
+    +'<p>Subtotal '+fmt(o.subtotal)+' · Taxa '+fmt(o.deliveryFee)+' · <strong>Total '+fmt(o.total)+'</strong>'+(o.paymentMethod==='dinheiro'&&o.changeFor?' · Troco para '+fmt(o.changeFor):'')+'</p>'
+    +(o.notes?'<p class="muted">Obs.: '+esc(o.notes)+'</p>':'')
+    +(o.cancelReason?'<p class="muted">Motivo do cancelamento: '+esc(o.cancelReason)+'</p>':'')
+    +(blocked?'<div class="alert">Pedido PIX ainda não confirmado: aprove o pagamento na aba Pagamentos antes de iniciar o preparo.</div>':'')
+    +'<div class="flex">'
+    +(o.status!=='cancelado'&&o.status!=='concluido'? '<button class="btn" onclick="advanceOrder(\''+o.id+'\')">Avançar para '+nextStatusLabel(o.status)+'</button>':'')
+    +(o.status!=='cancelado'&&o.status!=='concluido'? '<button class="btn danger" onclick="cancelOrder(\''+o.id+'\')">Cancelar pedido</button>':'')
+    +(o.paymentMethod==='pix'&&o.paymentStatus==='pendente'? '<button class="btn" onclick="approvePix(\''+o.id+'\')">Aprovar PIX</button> <button class="btn secondary" onclick="rejectPix(\''+o.id+'\')">Recusar PIX</button>':'')
+    +'</div></div>';
+  });
+  return html;
+}
+function renderPedidosOnly(){ const v=$('#view'); if(v) v.innerHTML=renderPedidos(); const s=$('#ordSearch'); if(s){ s.focus(); s.setSelectionRange(s.value.length,s.value.length);} }
+function nextStatusLabel(s){ return {novo:'Confirmado',confirmado:'Preparando',preparando:'Pronto',pronto:'Saiu p/ entrega',saiu:'Concluído'}[s]||''; }
+function advanceOrder(id){
+  const o=DB.orders.find(x=>x.id===id); if(!o) return;
+  if(o.status==='novo') o.status='confirmado';
+  else if(o.status==='confirmado'){ if(!canEnterProduction(o)) return alert('PIX ainda não confirmado. Aprove o pagamento antes de iniciar o preparo.'); o.status='preparando'; }
+  else if(o.status==='preparando') o.status='pronto';
+  else if(o.status==='pronto') o.status='saiu';
+  else if(o.status==='saiu') o.status='concluido';
+  save(); render();
+}
+function cancelOrder(id){
+  const reason=prompt('Motivo do cancelamento (obrigatório):'); if(!reason||!reason.trim()) return alert('Informe o motivo do cancelamento.');
+  const o=DB.orders.find(x=>x.id===id); if(!o) return; o.status='cancelado'; o.cancelReason=reason.trim(); save(); render();
+}
+function approvePix(id){ const o=DB.orders.find(x=>x.id===id); if(!o) return; o.paymentStatus='pago'; logPay(o.restaurantId,o,'aprovacao_manual_pix','PIX aprovado manualmente por '+session.name+'.'); save(); render(); }
+function rejectPix(id){ const o=DB.orders.find(x=>x.id===id); if(!o) return; o.paymentStatus='recusado'; logPay(o.restaurantId,o,'recusa_pix','PIX recusado manualmente por '+session.name+'.'); save(); render(); }
+
+/* ---------- Clientes ---------- */
+function renderClientes(){
+  const rid=session.restaurantId;
+  const cs=DB.customers.filter(c=>c.restaurantId===rid);
+  return `<div class="card"><h2>Clientes</h2><h3>Novo cliente</h3>
+  <div class="grid g3"><div><label>Nome</label><input id="cliName"></div><div><label>WhatsApp</label><input id="cliPhone" placeholder="(11) 99999-0000"></div><div><label>Endereço</label><input id="cliAddr"></div></div>
+  <button class="btn" onclick="addCustomer()">Adicionar cliente</button></div>
+  <div class="card"><h2>Lista de clientes</h2>${cs.length? '<table><tr><th>Nome</th><th>WhatsApp</th><th>Endereço</th><th>Pedidos</th><th>Total comprado</th></tr>'+cs.map(c=>'<tr><td>'+esc(c.name)+'</td><td>'+esc(c.phone)+'</td><td>'+esc(c.address||'—')+'</td><td>'+(c.orders||0)+'</td><td>'+fmt(c.total||0)+'</td></tr>').join('')+'</table>':'<p class="muted">Nenhum cliente cadastrado.</p>'}</div>`;
+}
+function addCustomer(){ const n=$('#cliName').value.trim(), p=$('#cliPhone').value.trim(); if(!n||!p) return alert('Informe nome e WhatsApp.'); DB.customers.push({id:uid(),restaurantId:session.restaurantId,name:n,phone:p,address:$('#cliAddr').value.trim(),total:0,orders:0}); save(); render(); }
+
+/* ---------- Pagamentos ---------- */
+function renderPagamentos(){
+  const rid=session.restaurantId, r=R();
+  const pend=DB.orders.filter(o=>o.restaurantId===rid && o.paymentMethod==='pix' && o.paymentStatus==='pendente');
+  const evs=DB.paymentEvents.filter(e=>e.restaurantId===rid).slice(0,20);
+  return `<div class="card"><h2>Pagamentos</h2>
+  <p><strong>Chave PIX:</strong> ${esc(r.pixKey)}</p><p class="muted">${esc(r.pixInstructions)}</p>
+  <h3>PIX aguardando confirmação (${pend.length})</h3>${pend.length? pend.map(o=>'<p>Pedido #'+o.number+' — '+esc(o.customerName)+' — '+fmt(o.total)+' <button class="btn small" onclick="approvePix(\''+o.id+'\')">Aprovar PIX</button> <button class="btn small secondary" onclick="rejectPix(\''+o.id+'\')">Recusar</button></p>').join(''):'<p class="muted">Nenhum PIX pendente. O comprovante enviado pelo cliente não é prova de pagamento: só a aprovação manual (ou webhook de provedor verificado) confirma.</p>'}
+  <h3>Auditoria de pagamentos</h3>${evs.length? '<table><tr><th>Quando</th><th>Pedido</th><th>Evento</th><th>Detalhe</th></tr>'+evs.map(e=>'<tr><td>'+hora(e.at)+'</td><td>#'+e.orderNumber+'</td><td>'+esc(e.type)+'</td><td>'+esc(e.note)+'</td></tr>').join('')+'</table>':'<p class="muted">Sem eventos registrados.</p>'}</div>`;
+}
+
+/* ---------- Configurações ---------- */
+function renderConfig(){
+  const r=R();
+  return `<div class="card"><h2>Configurações do restaurante</h2>
+  <div class="grid g2"><div><label>Nome do restaurante</label><input id="cfgName" value="${esc(r.name)}"></div><div><label>Chave PIX</label><input id="cfgPix" value="${esc(r.pixKey)}"></div></div>
+  <div class="grid g3"><div><label>Abertura</label><input id="cfgOpen" type="time" value="${esc(r.open)}"></div><div><label>Fechamento</label><input id="cfgClose" type="time" value="${esc(r.close)}"></div><div><label>Preparo médio (min)</label><input id="cfgPrep" type="number" value="${r.prepMin}"></div></div>
+  <div class="grid g3"><div><label>Taxa de entrega (R$)</label><input id="cfgFee" type="number" step="0.01" value="${(r.deliveryFee/100).toFixed(2)}"></div><div><label>Pedido mínimo (R$)</label><input id="cfgMin" type="number" step="0.01" value="${(r.minOrder/100).toFixed(2)}"></div><div><label>Instruções do PIX</label><input id="cfgPixInst" value="${esc(r.pixInstructions)}"></div></div>
+  <button class="btn" onclick="saveConfig()">Salvar configurações</button></div>`;
+}
+function saveConfig(){ const r=R(); r.name=$('#cfgName').value.trim()||r.name; r.pixKey=$('#cfgPix').value.trim(); r.open=$('#cfgOpen').value; r.close=$('#cfgClose').value; r.prepMin=parseInt($('#cfgPrep').value||'30',10); r.deliveryFee=Math.round(parseFloat($('#cfgFee').value||'0')*100); r.minOrder=Math.round(parseFloat($('#cfgMin').value||'0')*100); r.pixInstructions=$('#cfgPixInst').value.trim(); save(); render(); }
+
+/* ---------- Super Admin ---------- */
+function renderSuperAdmin(){
+  if(session && session.role!=='superadmin' && tab==='superadmin' && session.restaurantId){
+    return '<div class="card"><h2>Super Admin</h2><p class="muted">Planos preparados para monetização futura — sem cobrança ativa. A gestão de contas é feita pelo Super Admin.</p><p>Total de restaurantes: '+DB.restaurants.length+' · Pedidos na plataforma: '+DB.orders.length+'</p></div>';
+  }
+  return `<div class="card"><h2>Super Admin — restaurantes da plataforma</h2>
+  <p class="muted">Planos preparados para monetização futura — sem cobrança ativa e sem coleta de pagamento.</p>
+  <table><tr><th>Restaurante</th><th>Status</th><th>Pedidos</th><th>Ações</th></tr>${DB.restaurants.map(r=>{const n=DB.orders.filter(o=>o.restaurantId===r.id).length; return '<tr><td>'+esc(r.name)+'</td><td>'+(r.active?'<span class="badge b-pago">Ativo</span>':'<span class="badge b-recusado">Inativo</span>')+'</td><td>'+n+'</td><td><button class="btn small" onclick="toggleRestaurant(\''+r.id+'\')">'+(r.active?'Desativar':'Ativar')+'</button> <button class="btn small secondary" onclick="setRestaurant(\''+r.id+'\')">Gerenciar</button></td></tr>';}).join('')}</table>
+  <p class="muted">Estatísticas: '+DB.restaurants.length+' restaurante(s) · '+DB.orders.length+' pedido(s) · '+fmt(DB.orders.filter(o=>o.status!=='cancelado').reduce((s,o)=>s+o.total,0))+' em vendas.</p></div>`;
+}
+/* ---------- Cozinha (KDS) ---------- */
+function renderKDS(){
+  const rid=session.restaurantId;
+  const cols=[['novo','Novos'],['confirmado','Confirmados'],['preparando','Preparando'],['pronto','Prontos'],['saiu','Saiu p/ entrega'],['concluido','Concluídos']];
+  let html='<div class="card"><h2>Cozinha — produção ao vivo</h2><label><input type="checkbox" style="width:auto" '+(soundOn?'checked':'')+' onchange="soundOn=this.checked"> Som de novo pedido</label> <button class="btn secondary small" onclick="render()">Atualizar</button></div><div class="grid g6">';
+  cols.forEach(c=>{
+    const list=ordersOf(rid).filter(o=>o.status===c[0]);
+    html+='<div class="card"><h3>'+c[1]+' ('+list.length+')</h3>'+list.map(o=>'<div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px;margin-bottom:8px"><strong>#'+o.number+' '+esc(o.customerName)+'</strong><br>'+o.items.map(i=>i.qty+'× '+esc(i.name)+(i.size?' ('+esc(i.size)+')':'')+(i.flavor?' — '+esc(i.flavor):'')).join('<br>')+(o.notes?'<br><span class="muted">Obs.: '+esc(o.notes)+'</span>':'')+'<br><span class="muted">'+payLabel(o.paymentMethod)+' · '+payStatusLabel(o.paymentStatus)+' · '+hora(o.createdAt)+'</span>'+(o.status!=='concluido'?'<br><button class="btn small" onclick="advanceOrder(\''+o.id+'\')">Avançar</button>':'')+'</div>').join('')+'</div>';
+  });
+  return html+'</div>';
+}
+
+/* ---------- Simulador de WhatsApp ---------- */
+function renderWhatsApp(){
+  const rid=session.restaurantId, r=R();
+  const menu=prods(rid).filter(p=>p.active);
+  let html='<div class="alert red"><strong>Simulador de WhatsApp — não é uma conexão real.</strong> O WhatsApp ao vivo está BLOQUEADO (requisito externo: conta Meta, verificação empresarial, número comercial e token do dono). Este simulador vende só o cardápio real do restaurante, com preços validados, e cria pedidos de verdade no painel.</div>';
+  html+='<div class="grid g2"><div class="card"><h2>Simulador de WhatsApp — '+esc(r.name)+'</h2><div class="chat" id="waChat">'+waLog.map(m=>'<div class="msg '+m.who+'">'+esc(m.text)+'</div>').join('')+'</div>'
+  +'<div class="flex" style="margin-top:10px"><input id="waInput" placeholder="Digite sua mensagem… ex.: quero uma pizza grande de calabresa e uma coca" onkeydown="if(event.key===\'Enter\')waSend()"><button class="btn" onclick="waSend()">Enviar</button></div>'
+  +'<div class="flex"><button class="btn secondary small" onclick="waQuick(\'Olá, gostaria de fazer um pedido.\')">Olá, gostaria de fazer um pedido.</button><button class="btn secondary small" onclick="waQuick(\'quero uma pizza grande de calabresa e uma coca\')">quero uma pizza grande de calabresa e uma coca</button><button class="btn secondary small" onclick="waShowMenu()">Ver cardápio</button></div></div>'
+  +'<div class="card"><h2>Seu pedido</h2><div id="waCart">'+waCartHtml()+'</div>'
+  +'<label>Entrega ou retirada</label><select id="waTipo" onchange="waTipo=this.value;renderWhatsAppOnly()"><option value="entrega"'+(waTipo==='entrega'?' selected':'')+'>Entrega</option><option value="retirada"'+(waTipo==='retirada'?' selected':'')+'>Retirada</option></select>'
+  +'<label>Seu nome</label><input id="waNome" value="'+esc(waNome)+'" oninput="waNome=this.value">'
+  +(waTipo==='entrega'?'<label>Endereço de entrega</label><input id="waEndereco" value="'+esc(waEndereco)+'" oninput="waEndereco=this.value">':'')
+  +'<label>Pagamento</label><select id="waPag" onchange="waPagamento=this.value;renderWhatsAppOnly()"><option value="pix"'+(waPagamento==='pix'?' selected':'')+'>PIX</option><option value="dinheiro"'+(waPagamento==='dinheiro'?' selected':'')+'>Dinheiro</option><option value="cartao"'+(waPagamento==='cartao'?' selected':'')+'>Cartão na entrega</option></select>'
+  +(waPagamento==='dinheiro'?'<label>Troco para quanto? (R$)</label><input id="waTroco" type="number" step="0.01" value="'+esc(waTroco)+'" oninput="waTroco=this.value">':'')
+  +(waPagamento==='pix'?'<p class="muted">PIX do restaurante: <strong>'+esc(r.pixKey)+'</strong>. O pedido só entra em preparo após a confirmação manual do pagamento.</p>':'')
+  +'<button class="btn" onclick="waConfirm()">Confirmar pedido</button> <button class="btn secondary" onclick="waCart=[];render()">Limpar carrinho</button></div></div>';
+  return html;
+}
+function renderWhatsAppOnly(){ const v=$('#view'); if(v) v.innerHTML=renderWhatsApp(); const c=$('#waChat'); if(c) c.scrollTop=c.scrollHeight; }
+function waSay(who,text){ waLog.push({who,text}); renderWhatsAppOnly(); }
+function waCartHtml(){
+  if(!waCart.length) return '<p class="muted">Carrinho vazio. Peça pelo chat ao lado.</p>';
+  const t=calcCart(waCart,session.restaurantId);
+  return '<table><tr><th>Item</th><th>Qtd.</th><th>Subtotal</th></tr>'+waCart.map((it,i)=>'<tr><td>'+esc(it.name)+(it.size?' ('+esc(it.size)+')':'')+(it.flavor?' — '+esc(it.flavor):'')+'</td><td>'+it.qty+'</td><td>'+fmt(it.subtotal)+' <button class="btn small danger" onclick="waCart.splice('+i+',1);render()">×</button></td></tr>').join('')+'</table><p>Subtotal '+fmt(t.subtotal)+' · Taxa '+fmt(t.deliveryFee)+' · <strong>Total '+fmt(t.total)+'</strong></p>';
+}
+function waShowMenu(){
+  const rid=session.restaurantId, r=R();
+  let txt='Olá! Bem-vindo ao '+r.name+'! Sou o assistente virtual e vou ajudar você a fazer seu pedido.\n\nConfira nosso cardápio:\n';
+  cats(rid).forEach(c=>{ txt+='\n'+c.name+':\n'; prods(rid).filter(p=>p.categoryId===c.id&&p.active).forEach(p=>{ txt+='• '+p.name+' — '+fmt(effPrice(p))+(p.promoPrice>0?' (promoção, de '+fmt(p.price)+')':'')+'\n'; }); });
+  waSay('bot',txt); waStep='menu';
+}
+function parseOrderText(text){
+  const rid=session.restaurantId, t=text.toLowerCase(), found=[];
+  const qtyWord={'uma':1,'um':1,'duas':2,'dois':2,'três':3,'tres':3,'quatro':4,'cinco':5};
+  let qty=1; const dm=t.match(/(\d+)\s*(x|vezes)?/); if(dm) qty=parseInt(dm[1],10);
+  else Object.keys(qtyWord).forEach(w=>{ if(t.includes(w)) qty=qtyWord[w]; });
+  const size = t.includes('grande')?'Grande':t.includes('média')||t.includes('media')?'Média':t.includes('pequena')?'Pequena':null;
+  const flavor = ['calabresa','mussarela','portuguesa'].find(f=>t.includes(f))||null;
+  const toppings = [];
+  prods(rid).filter(p=>p.active).forEach(p=>{
+    const key = p.name.toLowerCase().includes('pizza') ? 'pizza' : p.name.toLowerCase().split(' ')[0];
+    if(t.includes(key) || (p.name.toLowerCase().includes('coca') && t.includes('coca'))){
+      let unit=effPrice(p), sz=size;
+      if(p.isPizza && sz==='Grande') unit+=1000;
+      if(p.isPizza && !sz) sz='Média';
+      const tops=(p.toppings||[]).filter(tp=>t.includes(tp.name.toLowerCase()));
+      tops.forEach(tp=>{ unit+=tp.price; });
+      const fl = p.isPizza ? (flavor|| (p.flavors&&p.flavors[0]) || '') : '';
+      const item={productId:p.id,name:p.name,qty,size:sz||'',flavor:fl,toppings:tops.map(x=>x.name),unitPrice:unit,subtotal:unit*qty};
+      if(p.isPizza && flavor) item.name=p.name;
+      found.push(item);
+    }
+  });
+  return found;
+}
+function waQuick(text){ waSay('user',text); waHandle(text); }
+function waSend(){ const inp=$('#waInput'); const text=inp.value.trim(); if(!text) return; inp.value=''; waSay('user',text); waHandle(text); }
+function waHandle(text){
+  const low=text.toLowerCase();
+  if(/olá|ola|oi|bom dia|boa tarde|boa noite|fazer um pedido|gostaria/.test(low) && !/quero|pizza|coca|burguer|x-/.test(low)){ waShowMenu(); return; }
+  if(/cardápio|cardapio|menu/.test(low)){ waShowMenu(); return; }
+  if(/atendente|humano|falar com/.test(low)){ waSay('bot','Claro! Vou transferir você para um atendente humano do restaurante. Enquanto isso, seu carrinho está salvo aqui.'); return; }
+  const items=parseOrderText(text);
+  if(!items.length){ waSay('bot','Desculpe, não entendi. Você pode pedir, por exemplo: "quero uma pizza grande de calabresa e uma coca". Ou toque em "Ver cardápio". Se preferir, peça para falar com um atendente humano.'); return; }
+  items.forEach(it=>waCart.push(it));
+  const t=calcCart(waCart,session.restaurantId);
+  waSay('bot','Adicionei ao seu pedido:\n'+items.map(i=>i.qty+'× '+i.name+(i.size?' ('+i.size+')':'')+(i.flavor?' — '+i.flavor:'')).join('\n')+'\n\nTotal parcial: '+fmt(t.total)+' (com taxa de entrega).\n\nConfira o painel ao lado: escolha entrega ou retirada, informe seu nome e endereço, escolha o pagamento e toque em "Confirmar pedido".');
+}
+function waConfirm(){
+  if(!waCart.length) return alert('Seu carrinho está vazio.');
+  const name=($('#waNome')?$('#waNome').value.trim():waNome)||'Cliente WhatsApp';
+  const addr=waTipo==='entrega' ? (($('#waEndereco')?$('#waEndereco').value.trim():waEndereco)||'') : 'Retirada no balcão';
+  if(waTipo==='entrega' && !addr) return alert('Informe o endereço de entrega.');
+  const rid=session.restaurantId, t=calcCart(waCart,rid);
+  const r=R();
+  if(t.total < r.minOrder) return alert('Pedido mínimo: '+fmt(r.minOrder)+'. Total atual: '+fmt(t.total)+'.');
+  const order={id:uid(),restaurantId:rid,number:nextOrderNumber(rid),customerName:name,phone:'WhatsApp',address:addr,type:waTipo,items:waCart.map(i=>({...i})),subtotal:t.subtotal,deliveryFee:waTipo==='entrega'?t.deliveryFee:0,total:waTipo==='entrega'?t.total:t.subtotal,discount:0,paymentMethod:waPagamento,paymentStatus:waPagamento==='pix'?'pendente':'pago',changeFor:waPagamento==='dinheiro'?Math.round(parseFloat(waTroco||'0')*100):0,status:'novo',notes:'Pedido via simulador de WhatsApp.',cancelReason:'',createdAt:nowISO()};
+  if(waTipo==='retirada'){ order.deliveryFee=0; order.total=order.subtotal; }
+  DB.orders.push(order);
+  upsertCustomer(rid,name,'WhatsApp',addr,order.total);
+  logPay(rid,order,waPagamento==='pix'?'pix_pendente':'pagamento_registrado',waPagamento==='pix'?'PIX aguardando confirmação manual.':'Pagamento registrado: '+payLabel(waPagamento)+'.');
+  save(); beep();
+  waSay('bot','Pedido confirmado! 🎉\n\nPedido #'+order.number+' — Total '+fmt(order.total)+' — '+payLabel(waPagamento)+(waPagamento==='pix'?' (aguardando confirmação do pagamento)':'')+'.\n\nVocê receberá as notificações: pedido recebido, aceito, em preparo, pronto, saiu para entrega e entregue.');
+  waCart=[]; waNome=''; waEndereco=''; waTroco='';
+  setTimeout(()=>{ tab='pedidos'; render(); }, 800);
+}
+
+/* ---------- Inicialização ---------- */
+load();
+if(!waLog.length && false) waShowMenu();
+render();
+</script>
+</body>
+</html>
