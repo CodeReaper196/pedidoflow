@@ -207,31 +207,41 @@ pedidoflow/code/
   US$ 0,0068; marketing US$ 0,0625, desde 01/10/2026), após 1.000 mensagens
   de serviço gratuitas/mês/número. Número de teste: até 5 destinatários.
 
-## O que falta para implantar (bloqueios externos exatos)
+## Implantação em produção (2026-12-09)
 
-Atualizado em 2026-12-09. Já provisionado: **banco Neon Free**
-(projeto `pedidoflow`, São Paulo, PostgreSQL 18, migrations
-aplicadas — 17 tabelas, 17 políticas RLS, 3 funções `auth_*` — e
-papel `pf_app` com RLS verificado no banco real) e **Cloudflare
-conectada** à conta do dono (silvioteed@gmail.com). O Worker
-(`server/worker.mjs`) e o cliente (`web/`) estão prontos, com o
-bundle do Worker testado (health/register/login/me contra o Neon).
+**IMPLANTADO e TESTADO no ar** — R$ 0,00, nenhum serviço pago ativado,
+nenhum dado de pagamento informado.
 
-1. **Autorização do wrangler** (único bloqueio para o deploy): o
-   conector Cloudflare do Muse é somente leitura e o deploy via API
-   retorna 403 pedindo `workers-scripts:write`. Rodar
-   `npx wrangler login` e abrir a URL de autorização no navegador
-   do dono; depois `npx wrangler deploy`, `wrangler secret put
-   DATABASE_URL` (URI do papel `pf_app`, em `/tmp/neon-app-uri.txt`)
-   e `wrangler pages deploy` — ver o passo a passo em
-   `server/README.md` ("Deploy na Cloudflare").
-2. **Conta Meta** para o WhatsApp ao vivo: conta Developer, Business
+- **Site (frontend):** https://pedidoflow-web.pages.dev
+- **API (Worker):** https://pedidoflow-api.silvioteed.workers.dev
+- Worker `pedidoflow-api` (bundle `server/worker.bundle.js`, gerado por
+  wrangler 4.172.1) + Pages `pedidoflow-web`, na conta Cloudflare do dono
+  (silvioteed@gmail.com), com `DATABASE_URL` guardada como segredo do
+  Worker (papel `pf_app`, sem BYPASSRLS). Deploy feito com o token de API
+  `PedidoFlow-Production-Deploy` (Edit Cloudflare Workers + Pages: Edit),
+  usado uma única vez e não guardado em arquivo nem no repositório.
+- **Banco:** Neon Free, projeto `pedidoflow`, São Paulo, PostgreSQL 18,
+  migrations 001–003 aplicadas (17 tabelas, 17 políticas RLS).
+- **Teste em produção (2026-12-09):** 20/20 verificações — dois donos em
+  restaurantes diferentes, pedidos PIX (R$ 58,99) e dinheiro (R$ 45,00)
+  com total calculado no servidor, isolamento de leitura e escrita
+  (404 entre tenants), PIX pendente bloqueando o preparo com 409
+  `pagamento_pendente`, aprovação manual liberando o ciclo até
+  concluído, logout revogando a sessão (401). Dados de teste removidos
+  depois (`server/scripts/cleanup-prod-test.cjs`); banco entregue com
+  **0 restaurantes e 0 usuários**.
+- **Primeiro acesso do dono:** abrir o site e criar o Super Admin com
+  o e-mail e a senha da sua escolha (o setup só existe enquanto não há
+  Super Admin). Nenhuma conta foi pré-criada.
+
+## O que ainda falta (bloqueios externos exatos)
+
+1. **Conta Meta** para o WhatsApp ao vivo: conta Developer, Business
    Portfolio, verificação empresarial (2–7 dias úteis), número
    comercial por restaurante e token permanente (System User).
-3. **SMTP** para o envio do token de recuperação de senha (o fluxo
+2. **SMTP** para o envio do token de recuperação de senha (o fluxo
    existe; o envio depende de um provedor configurado pelo dono).
-4. **URL de produção**: não existe até que o deploy (item 1) esteja
-   feito — nenhuma URL foi inventada.
+3. **Super Admin inicial:** a criar pelo dono no primeiro acesso ao site.
 
 ## Status
 
