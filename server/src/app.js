@@ -154,7 +154,7 @@ async function criarPedidoWhatsApp(client, { restaurantId, customerId, carrinho,
   const subtotal = calc.itens.reduce((s, i) => s + i.subtotal, 0);
   const order = await client.query(
     `INSERT INTO orders (restaurant_id, customer_id, numero, status, tipo, nome_cliente, endereco_entrega, subtotal_centavos, taxa_entrega_centavos, desconto_centavos, total_centavos, status_pagamento)
-     VALUES ($1,$2,$3,'novo',$4,$5,$6,$7,0,$8,'pendente') RETURNING *`,
+     VALUES ($1,$2,$3,'novo',$4,$5,$6,$7,$8,0,$9,'pendente') RETURNING *`,
     [restaurantId, customerId, num.rows[0].n, tipo, nomeCliente || null, endereco || null,
      subtotal, pedido.taxaEntrega, calc.total],
   );
