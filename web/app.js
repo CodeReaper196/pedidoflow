@@ -66,7 +66,7 @@ async function api(method, path, body) {
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error('não foi possível falar com a API — verifique se o servidor está no ar');
+    throw new Error('Não foi possível conectar. Verifique sua conexão e tente novamente.');
   }
   const texto = await res.text();
   let data = null;
@@ -149,8 +149,9 @@ function renderMenu() {
     render();
   }));
   $menu.querySelector('[data-acao="sair"]').addEventListener('click', sair);
-  $sessao.textContent = `${state.usuario.nome} · ${state.usuario.papel}`
-    + (state.restaurante ? ` · ${state.restaurante.nome}` : ' · Super Admin');
+  const rotuloPapel = { super_admin: 'Super Admin', owner: 'Dono', manager: 'Gerente', kitchen: 'Cozinha' }[papel] || papel;
+  $sessao.textContent = `${state.usuario.nome} · ${rotuloPapel}`
+    + (state.restaurante ? ` · ${state.restaurante.nome}` : '');
 }
 
 async function render() {
@@ -170,7 +171,7 @@ async function render() {
     else if (v === 'auditoria') await renderAuditoria();
     else await renderDashboard();
   } catch (err) {
-    mostrarMsg(err.message || 'erro interno do servidor', 'erro');
+    mostrarMsg(err.message || 'Ocorreu um erro. Tente novamente.', 'erro');
   }
 }
 
@@ -271,7 +272,7 @@ function renderAuth() {
     });
   } else if (tab === 'recuperar') {
     f.innerHTML = `<form id="f-rec">
-      <p class="muted">Informe seu e-mail. Se existir uma conta ativa, um token de recuperação será gerado (o envio por e-mail depende de um provedor SMTP configurado no servidor).</p>
+      <p class="muted">Informe seu e-mail. Se existir uma conta ativa, um código de recuperação será gerado e enviado para o seu e-mail.</p>
       <label>E-mail <input name="email" type="email" required></label>
       <div class="acoes"><button type="submit">Solicitar recuperação</button></div></form>
       <form id="f-reset" style="margin-top:16px">
@@ -283,7 +284,7 @@ function renderAuth() {
       e.preventDefault();
       try {
         await api('POST', '/api/auth/recover', { email: new FormData(e.target).get('email') });
-        mostrarMsg('Solicitação registrada. Se a conta existir, siga as instruções do canal configurado pelo servidor.', 'ok');
+        mostrarMsg('Solicitação registrada. Se a conta existir, as instruções de recuperação serão enviadas para o seu e-mail.', 'ok');
       } catch (err) { mostrarMsg(err.message, 'erro'); }
     });
     f.querySelector('#f-reset').addEventListener('submit', async (e) => {
@@ -591,7 +592,7 @@ async function renderPagamentos() {
   const out = await api('GET', '/api/payments');
   $view.innerHTML = `
     <div class="card"><h2>Pagamentos</h2>
-      <p class="muted">O PIX nunca é confirmado automaticamente: um pagamento PIX nasce pendente e só entra em produção após aprovação manual aqui — ou confirmação por webhook de provedor verificado.</p>
+      <p class="muted">O PIX nunca é confirmado automaticamente: um pagamento PIX começa como pendente e só libera o pedido após a aprovação manual aqui.</p>
       <table><thead><tr><th>Pedido</th><th>Método</th><th>Status</th><th>Valor</th><th></th></tr></thead><tbody>
         ${out.pagamentos.map((p) => `<tr><td>#${p.pedido_numero}</td><td>${esc(p.metodo)}</td>
         <td><span class="tag ${p.status}">${esc(p.status)}</span></td><td>${brl(p.valor_centavos)}</td>
@@ -602,7 +603,7 @@ async function renderPagamentos() {
       ${out.pagamentos.length === 0 ? '<p class="muted">Nenhum pagamento ainda.</p>' : ''}
     </div>`;
   $view.querySelectorAll('[data-aprovar]').forEach((b) => b.addEventListener('click', async () => {
-    try { await api('POST', `/api/payments/${b.dataset.aprovar}/approve`, {}); mostrarMsg('Pagamento aprovado. O pedido pode entrar em produção.', 'ok'); render(); }
+    try { await api('POST', `/api/payments/${b.dataset.aprovar}/approve`, {}); mostrarMsg('Pagamento aprovado. O pedido já pode ir para a cozinha.', 'ok'); render(); }
     catch (err) { mostrarMsg(err.message, 'erro'); }
   }));
   $view.querySelectorAll('[data-recusar]').forEach((b) => b.addEventListener('click', async () => {
@@ -618,7 +619,7 @@ async function renderCozinha() {
     ['pronto', 'Prontos'], ['saiu_para_entrega', 'Saiu p/ entrega'],
   ];
   $view.innerHTML = `
-    <div class="card"><h2>Cozinha — produção ao vivo</h2>
+    <div class="card"><h2>Cozinha — pedidos ao vivo</h2>
       <div class="kanban">
         ${colunas.map(([chave, rotulo]) => `<div class="coluna"><h3>${rotulo} (${out.colunas[chave].length})</h3>
           ${out.colunas[chave].map((p) => `<div class="pedido">
@@ -665,8 +666,8 @@ async function renderConfig() {
         </div>
         <label>Chave PIX <input name="pix_chave" value="${esc(rest.pix_chave || '')}"></label>
         <label>Instruções do PIX <textarea name="pix_instrucoes" rows="2">${esc(rest.pix_instrucoes || '')}</textarea></label>
-        <label><input type="checkbox" name="dinheiro_entra_em_producao" ${rest.dinheiro_entra_em_producao ? 'checked' : ''} style="width:auto"> Pedido em dinheiro entra em produção sem confirmação</label>
-        <label><input type="checkbox" name="cartao_entra_em_producao" ${rest.cartao_entra_em_producao ? 'checked' : ''} style="width:auto"> Pedido no cartão entra em produção sem confirmação</label>
+        <label><input type="checkbox" name="dinheiro_entra_em_producao" ${rest.dinheiro_entra_em_producao ? 'checked' : ''} style="width:auto"> Pedido em dinheiro vai direto para a cozinha, sem confirmação</label>
+        <label><input type="checkbox" name="cartao_entra_em_producao" ${rest.cartao_entra_em_producao ? 'checked' : ''} style="width:auto"> Pedido no cartão vai direto para a cozinha, sem confirmação</label>
         <div class="acoes"><button type="submit">Salvar configurações</button></div>
       </form>
     </div>`;
@@ -699,9 +700,9 @@ async function renderWhatsapp() {
   const out = await api('GET', '/api/whatsapp/config');
   const c = out.configuracao || {};
   $view.innerHTML = `
-    <div class="card"><h2>WhatsApp — integração oficial (Meta Cloud API)</h2>
-      <p class="muted">Status atual: <strong>${esc(c.status || 'desconectado')}</strong> · Token configurado no servidor: <strong>${out.token_configurado ? 'sim' : 'não'}</strong> (o token nunca é armazenado no banco nem enviado por esta tela).</p>
-      <p class="muted">Para a conexão ao vivo, o dono precisa de: conta Meta Developer, Business Portfolio com verificação empresarial, número comercial por restaurante e token permanente do System User. Sem isso, o webhook responde indisponível e nenhuma mensagem é enviada.</p>
+    <div class="card"><h2>WhatsApp — conexão oficial</h2>
+      <p class="muted">Status atual: <strong>${esc(c.status || 'desconectado')}</strong> · Conexão configurada: <strong>${out.token_configurado ? 'sim' : 'não'}</strong>.</p>
+      <p class="muted">Para receber pedidos pelo WhatsApp, o restaurante precisa da conta comercial da Meta verificada, com um número comercial e a conexão autorizada. Sem isso, os pedidos pelo WhatsApp ficam indisponíveis.</p>
       <form id="f-wa">
         <label>Phone Number ID <input name="phone_number_id" value="${esc(c.phone_number_id || '')}"></label>
         <label>WABA ID <input name="waba_id" value="${esc(c.waba_id || '')}"></label>
