@@ -8,14 +8,23 @@ localStorage: autenticação e dados vivem no servidor e no banco.
 
 ```
 server/
-├── index.js            # entrypoint: lê env, conecta no banco, sobe o HTTP
+├── index.js            # entrypoint Node: lê env, conecta no banco, sobe o HTTP
+├── worker.mjs          # entrypoint fetch do Cloudflare Worker (mesma API)
+├── wrangler.toml       # (na raiz do repo) Worker pedidoflow-api, nodejs_compat
 ├── .env.example        # variáveis necessárias (copiar para .env; NUNCA commitar)
+├── scripts/
+│   ├── apply-migrations.cjs    # aplica db/migrations no Neon via driver HTTP
+│   ├── setup-app-role-sql.cjs  # cria o papel pf_app (sem BYPASSRLS) + GRANTs + verifica RLS
+│   └── prepare-pages-dir.cjs   # prepara o diretório do Cloudflare Pages
 └── src/
     ├── app.js          # rotas HTTP (auth, restaurantes, menu, pedidos,
     │                   #   clientes, pagamentos, cozinha, WhatsApp, auditoria)
+    │                   #   + createFetchHandler (mesmas rotas, para o Worker)
     ├── auth.js         # registro/login/logout/recuperação/reset de senha
     ├── crypto.js       # scrypt (senhas) + tokens opacos (sha256 no banco)
-    ├── db.js           # pool + contexto de tenant por transação (SET LOCAL)
+    ├── db.js           # createPool: `pg` local ou Neon por URL
+    ├── db-neon.js      # pool do Neon (@neondatabase/serverless, WebSocket)
+    ├── session.js      # withSession (SET LOCAL por transação) + ADMIN_CTX
     ├── audit.js        # trilha de auditoria
     └── validation.js   # validação de entrada + erros seguros
 db/migrations/
@@ -23,6 +32,8 @@ db/migrations/
 ├── 002_auth.sql        # sessões, recuperação de senha, auditoria, funções
 │                       #   SECURITY DEFINER de lookup de auth
 └── 003_order_items_created_at.sql  # correção (coluna created_at)
+web/                    # cliente web de produção (servido pela API em Node;
+                        #   no Cloudflare, vai para o Pages apontando para o Worker)
 ```
 
 **Modelo de segurança (duas camadas):**
@@ -46,6 +57,67 @@ Formato `scrypt$<salt>$<hash>`. Nunca em claro.
 pagamento `pendente` e só entra em preparo após aprovação manual
 auditada (`POST /api/payments/:id/approve`) ou confirmação por
 webhook de provedor verificado (não implementado — ver bloqueios).
+
+## Banco Neon (produção) — como foi provisionado
+
+O banco de produção é o **Neon Free** (projeto `pedidoflow`,
+`jolly-sun-73953490`, região `aws-sa-east-1`, PostgreSQL 18, banco
+`neondb`). A máquina de desenvolvimento só sai para a internet por
+um proxy de egresso que só permite HTTPS, então `psql` NÃO conecta
+no Neon daqui (TCP 5432 é bloqueado); tudo passa pelo driver HTTP
+do Neon (`@neondatabase/serverless`).
+
+**Detalhe que quase passou:** o papel dono do Neon (`neondb_owner`)
+tem `BYPASSRLS`, o que torna o RLS inerte mesmo com `FORCE` — e os
+papéis criados pela API do Neon também nascem com `BYPASSRLS`
+(sem revogação possível: `ALTER ROLE ... NOBYPASSRLS` dá
+"permission denied"). Por isso a API de produção conecta com o
+papel **`pf_app`**, criado **via SQL** (que nasce sem `BYPASSRLS`),
+com os GRANTs das migrations e `ALTER DEFAULT PRIVILEGES` para
+tabelas futuras. Verificado no banco real: com `pf_app`, outro
+tenant vê 0 linhas, o próprio tenant vê 1 e sem contexto vê 0.
+
+```bash
+# 1. URI do dono (via API do Neon, sem imprimir a senha):
+python3 ~/workspace/custom-connectors/custom.neon/bin/neon_migrate.py uri-file /tmp/neon-owner-uri.txt
+# 2. Criar o papel pf_app + GRANTs + verificação do RLS (escreve a URI do papel em /tmp/neon-app-uri.txt):
+node server/scripts/setup-app-role-sql.cjs --owner-uri-file /tmp/neon-owner-uri.txt --app-uri-file /tmp/neon-app-uri.txt
+# 3. Aplicar as migrations no Neon (a URI é apagada ao final):
+python3 ~/workspace/custom-connectors/custom.neon/bin/neon_migrate.py uri-file /tmp/neon-uri.txt
+node server/scripts/apply-migrations.cjs --uri-file /tmp/neon-uri.txt
+```
+
+## Deploy na Cloudflare (plano gratuito)
+
+Pré-requisito: **autenticação do wrangler**. O conector Cloudflare
+do Muse é somente leitura (`account:read`, `user:read`) e NÃO pode
+implantar (o deploy via API retorna 403 pedindo
+`workers-scripts:write`). É preciso autorizar o wrangler:
+
+```bash
+cd ~/workspace/pedidoflow/code
+npx wrangler login   # abre a URL de autorização no navegador do dono
+```
+
+Depois, com o token do wrangler gravado em `~/.wrangler/`:
+
+```bash
+# 1. Segredo do Worker (a URI do papel pf_app; nunca no repositório):
+npx wrangler secret put DATABASE_URL < /tmp/neon-app-uri.txt
+# 2. Worker (API):
+npx wrangler deploy   # https://pedidoflow-api.<subdominio>.workers.dev
+# 3. Pages (frontend): gera o diretório com config.js apontando para o Worker
+node server/scripts/prepare-pages-dir.cjs --api-base-url https://pedidoflow-api.<subdominio>.workers.dev/api --out-dir /tmp/pedidoflow-web
+npx wrangler pages deploy /tmp/pedidoflow-web --project-name pedidoflow-web
+#    -> https://pedidoflow-web.pages.dev
+```
+
+O Worker serve a mesma API do Node (`server/worker.mjs` reutiliza
+`createFetchHandler`); o Pages serve `web/` com CORS liberado só
+para `https://pedidoflow-web.pages.dev` e autenticação por Bearer
+token (o cookie `HttpOnly` não atravessa origens com SameSite=Lax,
+mas o frontend sempre envia o Bearer). Apague `/tmp/neon-app-uri.txt`
+após o `secret put`.
 
 ## Como rodar localmente
 
@@ -84,7 +156,7 @@ curl -X POST localhost:3000/api/auth/setup-super-admin \
 ## Testes
 
 ```bash
-npm test            # testes antigos (27) + testes do servidor (32)
+npm test            # testes antigos (27) + testes do servidor (41) = 68
 npm run test:server # só o servidor
 ```
 
@@ -155,28 +227,23 @@ devolvido nem registrado no log. Para ativar o envio, configurar
 
 ## Bloqueios externos para o deploy de produção
 
-Nada aqui está provisionado ou hospedado — o que existe é o código,
-as migrations e os testes contra um PostgreSQL local. Para colocar
-em produção com R$ 0,00, o dono precisa criar (contas gratuitas,
-sem cartão, com termos que permitam uso comercial — verificado em
-`research_notes/pedidoflow-free-tiers.md`):
+Atualizado em 2026-12-09. O que já está provisionado:
 
-1. **Banco PostgreSQL gerenciado** com uso comercial permitido
-   (ex.: Neon Free ou Supabase Free — atenção: Supabase Free pausa
-   após 1 semana sem uso e não tem backup automático; Neon Free
-   escala para zero após 5 min sem uso). Aplicar as migrations com
-   `psql "$DATABASE_URL" -f db/migrations/*.sql` e criar o papel da
-   aplicação com os GRANTs acima.
-2. **Hospedagem da API** com uso comercial permitido (ex.: Netlify
-   Free ou Cloudflare Pages/Workers Free; o Vercel Hobby **proíbe**
-   uso comercial e por isso não serve). Configurar `DATABASE_URL`,
-   `COOKIE_SECURE=true` e os segredos do WhatsApp como variáveis de
-   ambiente do provedor — nunca no repositório.
-3. **Conta Meta** (ver seção WhatsApp acima).
-4. **Frontend web de produção:** a API está completa, mas ainda não
-   há uma interface web de produção conectada a ela (a pasta
-   `public/` é a demonstração estática antiga, com dados no
-   navegador — não usar como produção).
+1. **Banco Neon Free criado** (projeto `pedidoflow`, São Paulo,
+   PostgreSQL 18): migrations aplicadas (17 tabelas, 17 políticas
+   RLS, 3 funções `auth_*`) e papel da aplicação `pf_app` com RLS
+   verificado no banco real.
+2. **Cloudflare conectada** à conta do dono (silvioteed@gmail.com),
+   mas **somente leitura** — ver "Deploy na Cloudflare" acima.
+3. **Frontend web de produção** em `web/` (cliente da API real) e
+   **Worker** (`server/worker.mjs`, bundle testado) prontos.
+
+Falta só a autorização do wrangler (`npx wrangler login`, no
+navegador do dono) para o deploy do Worker + Pages e o `secret put`
+da `DATABASE_URL`. Depois disso, restam os bloqueios de sempre:
+**conta Meta** (ver seção WhatsApp acima) e **SMTP** (ver seção de
+recuperação de senha) — nenhum dos dois impede o deploy nem o uso
+da plataforma sem WhatsApp ao vivo.
 
 ## Segurança — resumo
 

@@ -181,11 +181,16 @@ pedidoflow/code/
 
 ## Arquitetura implementada (produção)
 
-- **API**: Node.js 24 (stdlib + `pg`), sem framework — `server/`.
+- **API**: Node.js 24 (stdlib + `pg`), sem framework — `server/`; e
+  entrada fetch para Cloudflare Workers — `server/worker.mjs`
+  (mesmas rotas, mesmo RLS, driver do Neon via WebSocket).
 - **Banco**: PostgreSQL 16 com Row Level Security forçado em todas as
-  tabelas de tenant — `db/migrations/`.
+  tabelas de tenant — `db/migrations/`; em produção, **Neon Free**
+  (PostgreSQL 18, projeto `pedidoflow`, São Paulo) com o papel da
+  aplicação `pf_app` (sem `BYPASSRLS` — ver `server/README.md`).
 - **Cliente web**: HTML/CSS/JS sem dependências, servido pela própria
-  API na mesma origem — `web/`.
+  API na mesma origem — `web/`; em produção, no Cloudflare Pages
+  apontando para o Worker.
 - **WhatsApp**: Meta WhatsApp Cloud API oficial (nunca automação não oficial).
 
 ### Ressalvas verificadas (09/12/2026, ver `../research_notes/pedidoflow-free-tiers.md`)
@@ -204,26 +209,29 @@ pedidoflow/code/
 
 ## O que falta para implantar (bloqueios externos exatos)
 
-Nada está provisionado nem hospedado — o que existe é o código, as
-migrations e os testes. Para produção com R$ 0,00, o dono precisa
-criar (contas gratuitas, sem cartão, com termos que permitam uso
-comercial):
+Atualizado em 2026-12-09. Já provisionado: **banco Neon Free**
+(projeto `pedidoflow`, São Paulo, PostgreSQL 18, migrations
+aplicadas — 17 tabelas, 17 políticas RLS, 3 funções `auth_*` — e
+papel `pf_app` com RLS verificado no banco real) e **Cloudflare
+conectada** à conta do dono (silvioteed@gmail.com). O Worker
+(`server/worker.mjs`) e o cliente (`web/`) estão prontos, com o
+bundle do Worker testado (health/register/login/me contra o Neon).
 
-1. **Banco PostgreSQL gerenciado** com uso comercial permitido (ex.:
-   Neon Free ou Supabase Free, com as ressalvas acima); aplicar
-   `db/migrations/001`, `002` e `003` e criar o papel da aplicação
-   com os GRANTs de `server/README.md`.
-2. **Hospedagem** com uso comercial permitido (ex.: Netlify Free ou
-   Cloudflare Pages/Workers Free); subir `server/` + `web/` no mesmo
-   processo (`npm start`), com `DATABASE_URL`, `COOKIE_SECURE=true`
-   e os segredos do WhatsApp como variáveis de ambiente.
-3. **Conta Meta** para o WhatsApp ao vivo: conta Developer, Business
+1. **Autorização do wrangler** (único bloqueio para o deploy): o
+   conector Cloudflare do Muse é somente leitura e o deploy via API
+   retorna 403 pedindo `workers-scripts:write`. Rodar
+   `npx wrangler login` e abrir a URL de autorização no navegador
+   do dono; depois `npx wrangler deploy`, `wrangler secret put
+   DATABASE_URL` (URI do papel `pf_app`, em `/tmp/neon-app-uri.txt`)
+   e `wrangler pages deploy` — ver o passo a passo em
+   `server/README.md` ("Deploy na Cloudflare").
+2. **Conta Meta** para o WhatsApp ao vivo: conta Developer, Business
    Portfolio, verificação empresarial (2–7 dias úteis), número
    comercial por restaurante e token permanente (System User).
-4. **SMTP** para o envio do token de recuperação de senha (o fluxo
+3. **SMTP** para o envio do token de recuperação de senha (o fluxo
    existe; o envio depende de um provedor configurado pelo dono).
-5. **URL de produção**: não existe até que 1 e 2 estejam feitos —
-   nenhuma URL foi inventada.
+4. **URL de produção**: não existe até que o deploy (item 1) esteja
+   feito — nenhuma URL foi inventada.
 
 ## Status
 

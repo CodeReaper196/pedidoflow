@@ -5,10 +5,7 @@
 // corpo da requisição. Preços/totais são sempre recalculados no
 // servidor a partir do cardápio real — nunca confiados do cliente.
 
-const http = require('http');
-const fs = require('fs');
-const pathLib = require('path');
-const { withSession, ADMIN_CTX } = require('./db');
+const { withSession, ADMIN_CTX } = require('./session');
 const auth = require('./auth');
 const { auditLog } = require('./audit');
 const domain = require('../../src/domain');
@@ -975,7 +972,11 @@ function createApp(pool, options = {}) {
 }
 
 function createServer(pool, options = {}) {
+  const http = require('http');
+  const fs = require('fs');
+  const pathLib = require('path');
   const { handlers } = createApp(pool, options);
+  const routes = buildRoutes(handlers);
 
   const MIME = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -1008,7 +1009,28 @@ function createServer(pool, options = {}) {
     return true;
   }
 
-  const routes = [
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://localhost');
+      const path = url.pathname;
+      const query = Object.fromEntries(url.searchParams.entries());
+      if (req.method === 'GET' && !path.startsWith('/api')) {
+        if (await serveStatic(req, res, path)) return;
+      }
+      await dispatch(routes, req, res, path, query);
+    } catch (err) {
+      if (res.headersSent) { res.end(); return; }
+      sendError(res, err);
+    }
+  });
+
+  return server;
+}
+
+/** Tabela de rotas da API, compartilhada pelo servidor Node
+ *  (createServer) e pelo Worker da Cloudflare (createFetchHandler). */
+function buildRoutes(handlers) {
+  return [
     ['GET', /^\/api\/health$/, handlers.health],
     ['POST', /^\/api\/auth\/setup-super-admin$/, handlers.setupSuperAdmin],
     ['POST', /^\/api\/auth\/register$/, handlers.register],
@@ -1051,36 +1073,139 @@ function createServer(pool, options = {}) {
     ['POST', /^\/api\/whatsapp\/webhook$/, handlers.whatsappWebhook],
     ['GET', /^\/api\/audit$/, handlers.listAudit],
   ];
-
-  const server = http.createServer(async (req, res) => {
-    try {
-      const url = new URL(req.url, 'http://localhost');
-      const path = url.pathname;
-      const query = Object.fromEntries(url.searchParams.entries());
-      if (req.method === 'GET' && !path.startsWith('/api')) {
-        if (await serveStatic(req, res, path)) return;
-      }
-      if (path === '/' && req.method === 'GET') {
-        sendJson(res, 200, { servico: 'pedidoflow-api', versao: '1.0.0-producao', documentacao: 'ver server/README.md' });
-        return;
-      }
-      for (const [method, pattern, handler, paramName] of routes) {
-        if (req.method !== method) continue;
-        const m = path.match(pattern);
-        if (!m) continue;
-        const params = paramName ? { [paramName]: decodeURIComponent(m[1]) } : {};
-        await handler(req, res, params, query);
-        return;
-      }
-      sendJson(res, 404, { erro: 'rota não encontrada', codigo: 'nao_encontrado' });
-    } catch (err) {
-      if (res.headersSent) { res.end(); return; }
-      sendError(res, err);
-    }
-  });
-
-  return server;
 }
 
-module.exports = { createApp, createServer, ORDER_FLOW };
+/** Despacha uma requisição para a rota correspondente.
+ *  `path` é o pathname já decodificado; `query` é um objeto simples.
+ *  Usado pelo servidor Node e pelo Worker da Cloudflare. */
+async function dispatch(routes, req, res, path, query) {
+  if (path === '/' && req.method === 'GET') {
+    sendJson(res, 200, { servico: 'pedidoflow-api', versao: '1.0.0-producao', documentacao: 'ver server/README.md' });
+    return;
+  }
+  for (const [method, pattern, handler, paramName] of routes) {
+    if (req.method !== method) continue;
+    const m = path.match(pattern);
+    if (!m) continue;
+    const params = paramName ? { [paramName]: decodeURIComponent(m[1]) } : {};
+    await handler(req, res, params, query);
+    return;
+  }
+  sendJson(res, 404, { erro: 'rota não encontrada', codigo: 'nao_encontrado' });
+}
+
+// ---------- entrada fetch (Cloudflare Workers) ----------
+// O Worker não tem `http` nem sistema de arquivos: estas classes
+// adaptam um Request/Response do Fetch para a interface (req, res)
+// que os handlers já usam (req.on('data'/'end'), res.writeHead/end).
+
+class FetchReq {
+  constructor(request) {
+    this.method = request.method;
+    this.url = request.url;
+    this.headers = {};
+    request.headers.forEach((value, key) => { this.headers[key.toLowerCase()] = value; });
+    this._listeners = {};
+    this._pumped = false;
+    this._body = request.arrayBuffer().then((b) => Buffer.from(b)).catch(() => Buffer.alloc(0));
+  }
+
+  on(event, cb) {
+    (this._listeners[event] || (this._listeners[event] = [])).push(cb);
+    if (event === 'data' || event === 'end') this._pump();
+    return this;
+  }
+
+  _pump() {
+    if (this._pumped) return;
+    this._pumped = true;
+    queueMicrotask(async () => {
+      try {
+        const buf = await this._body;
+        if (buf.length > 0) (this._listeners.data || []).forEach((cb) => cb(buf));
+        (this._listeners.end || []).forEach((cb) => cb());
+      } catch (err) {
+        (this._listeners.error || []).forEach((cb) => cb(err));
+      }
+    });
+  }
+
+  destroy() { /* sem corpo pendente: o arrayBuffer já foi consumido */ }
+}
+
+class FetchRes {
+  constructor() {
+    this.headers = new Headers();
+    this.statusCode = 200;
+    this.headersSent = false;
+    this._chunks = [];
+    this._done = new Promise((resolve) => { this._resolve = resolve; });
+  }
+
+  setHeader(name, value) { this.headers.set(name, value); }
+
+  writeHead(status, headers) {
+    this.statusCode = status;
+    this.headersSent = true;
+    if (headers) for (const [k, v] of Object.entries(headers)) this.headers.set(k, v);
+  }
+
+  end(body) {
+    if (body !== undefined && body !== null) {
+      this._chunks.push(Buffer.isBuffer(body) ? body : Buffer.from(String(body)));
+    }
+    this._resolve();
+  }
+
+  async toResponse() {
+    await this._done;
+    return new Response(Buffer.concat(this._chunks), { status: this.statusCode, headers: this.headers });
+  }
+}
+
+/** Origens autorizadas a chamar a API de outro domínio (o cliente
+ *  web mora no Cloudflare Pages). Sem Origin (mesma origem) ou com
+ *  Origin fora da lista, a requisição segue sem os cabeçalhos CORS
+ *  e o navegador a bloqueia — o token Bearer continua sendo exigido. */
+function corsHeaders(request, options) {
+  const origin = request.headers.get('Origin') || '';
+  const allowed = options.allowedOrigins || [];
+  const ok = origin && (allowed.includes(origin) || /^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin));
+  if (!ok) return null;
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    Vary: 'Origin',
+  };
+}
+
+/** Devolve um handler fetch(Request) -> Response para o Worker.
+ *  Reutiliza createApp/handlers e a mesma tabela de rotas do Node. */
+function createFetchHandler(pool, options = {}) {
+  const { handlers } = createApp(pool, options);
+  const routes = buildRoutes(handlers);
+  return async function handleFetch(request) {
+    const cors = corsHeaders(request, options);
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: cors || {} });
+    }
+    const url = new URL(request.url);
+    const req = new FetchReq(request);
+    const res = new FetchRes();
+    try {
+      const query = Object.fromEntries(url.searchParams.entries());
+      await dispatch(routes, req, res, url.pathname, query);
+    } catch (err) {
+      if (!res.headersSent) sendError(res, err);
+      else res.end();
+    }
+    const response = await res.toResponse();
+    if (cors) for (const [k, v] of Object.entries(cors)) response.headers.set(k, v);
+    return response;
+  };
+}
+
+module.exports = { createApp, createServer, createFetchHandler, ORDER_FLOW };
 

@@ -1,0 +1,9 @@
+# PedidoFlow — produção — Worker da Cloudflare (API).
+# Plano gratuito, sem cartão. DATABASE_URL é segredo do Worker
+# (wrangler secret put DATABASE_URL) e nunca vai neste arquivo.
+# Deploy: npx wrangler deploy
+
+name = "pedidoflow-api"
+main = "server/worker.mjs"
+compatibility_date = "2026-12-09"
+compatibility_flags = ["nodejs_compat"]

@@ -12,7 +12,7 @@
 //   setup de primeiro uso (só enquanto não existir nenhum).
 
 const { hashPassword, verifyPassword, randomToken, sha256 } = require('./crypto');
-const { withSession, ADMIN_CTX } = require('./db');
+const { withSession, ADMIN_CTX } = require('./session');
 const { auditLog } = require('./audit');
 const { badRequest, unauthorized, forbidden, conflict, isEmail, isNonEmptyString, isCnpj } = require('./validation');
 
