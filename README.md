@@ -230,6 +230,21 @@ nenhum dado de pagamento informado.
   concluído, logout revogando a sessão (401). Dados de teste removidos
   depois (`server/scripts/cleanup-prod-test.cjs`); banco entregue com
   **0 restaurantes e 0 usuários**.
+- **Correção do site (2026-12-09, após o deploy):** o site abria, mas
+  ficava em "Carregando…" e mostrava "Rota não encontrada". Causa: a
+  base da API terminava em '/api' e cada chamada do cliente já inclui
+  '/api' — as URLs viravam '/api/api/...' (404). Corrigido em
+  `web/config.js` (base é a origem, sem '/api'),
+  `server/scripts/prepare-pages-dir.cjs` (normaliza a base) e `web/app.js`
+  (proteção que remove um '/api' final). Segundo problema, no mesmo
+  dia: após criar o Super Admin, a sessão se perdia — o cookie é
+  SameSite=Lax e não atravessa Pages -> Workers; o setup passou a
+  devolver o token no corpo e o cliente o guarda como Bearer, igual ao
+  login. Teste de ponta a ponta no navegador (15:15–15:17 -03): tela de
+  login, criação do Super Admin (permanece logado), criação de conta de
+  dono, login do dono e login do Super Admin — 5/5 passos, sem erros.
+  Contas de teste removidas depois; banco novamente com 0 restaurantes
+  e 0 usuários. Código no GitHub (commit ebe170a9).
 - **Primeiro acesso do dono:** abrir o site e criar o Super Admin com
   o e-mail e a senha da sua escolha (o setup só existe enquanto não há
   Super Admin). Nenhuma conta foi pré-criada.
