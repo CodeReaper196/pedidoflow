@@ -173,22 +173,23 @@ criação de restaurante + conta do dono pelo Super Admin, login/logout,
 dois donos em todas as rotas sensíveis + RLS direto em SQL,
 cardápio, pedido com total calculado no servidor, PIX bloqueando a
 produção, aprovação manual liberando, ciclo completo do pedido,
-cancelamento com motivo, dashboard/KDS, clientes, webhook do
-WhatsApp (hub.challenge, HMAC inválida rejeitada, pedido criado a
-partir de mensagem real) e migrations.
+cancelamento com motivo, dashboard/KDS, clientes, chatbot do
+WhatsApp (fluxo de conversa completo até a confirmação, pedido criado
+só após o "sim", com total do cardápio), Embedded Signup (troca do
+code com Graph API mockada, token cifrado) e migrations.
 
 ## Endpoints (resumo)
 
 | Grupo | Rotas |
 |---|---|
-| Auth | `POST /api/auth/setup-super-admin`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/recover`, `POST /api/auth/reset`, `GET /api/auth/me` |
+| Auth | `POST /api/auth/setup-super-admin`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/recover`, `POST /api/auth/reset`, `GET /api/auth/me` |
 | Restaurantes | `GET/POST /api/restaurants`, `GET/PATCH/DELETE /api/restaurants/:id`, `POST /api/restaurants/:id/activate|deactivate`, `POST /api/restaurants/:id/users` |
 | Menu | `GET/POST/PATCH/DELETE /api/menu/categories`, `GET/POST/PATCH/DELETE /api/menu/products` |
 | Pedidos | `GET/POST /api/orders`, `GET /api/orders/:id`, `POST /api/orders/:id/advance`, `POST /api/orders/:id/cancel` |
 | Clientes | `GET/POST /api/customers` |
 | Pagamentos | `GET /api/payments`, `POST /api/payments/:id/approve`, `POST /api/payments/:id/reject` |
 | Cozinha | `GET /api/kitchen` (Kanban), `GET /api/dashboard` (KPIs) |
-| WhatsApp | `GET/PUT /api/whatsapp/config`, `GET/POST /api/whatsapp/webhook` |
+| WhatsApp | `GET/PUT /api/whatsapp/config`, `POST /api/whatsapp/embedded-signup/exchange`, `GET/POST /api/whatsapp/webhook` |
 | Auditoria | `GET /api/audit` |
 
 Papéis: `super_admin` (plataforma), `owner` (dono), `manager`
@@ -196,19 +197,35 @@ Papéis: `super_admin` (plataforma), `owner` (dono), `manager`
 
 ## WhatsApp Cloud API — status e bloqueios
 
-Implementado: configuração por tenant (sem token no banco),
-verificação `hub.challenge`, validação HMAC `X-Hub-Signature-256`,
-parsing de mensagem em linguagem natural contra o cardápio real e
-criação do pedido no tenant certo; notificações registradas como
-`pendente` quando não há token para envio.
+Implementado: configuração por tenant, verificação `hub.challenge`,
+validação HMAC `X-Hub-Signature-256`, chatbot de conversa
+(`server/src/chatbot.js`: saudação, cardápio, carrinho, entrega ou
+retirada, endereço, confirmação — o pedido só é criado depois do
+"sim" do cliente, com totais recalculados no servidor a partir do
+cardápio real), envio de respostas pela Graph API (dentro da janela
+de 24 h aberta pela mensagem do cliente) e Embedded Signup
+(`POST /api/whatsapp/embedded-signup/exchange`: troca o code, busca
+empresa/WABA/números e salva os IDs; o token fica cifrado com
+AES-256-GCM e nunca é devolvido pela API). O estado da conversa
+fica em `wa_conversations` (RLS de tenant). O token de envio
+preferido é o do próprio restaurante (cifrado); sem ele, vale o
+`WA_ACCESS_TOKEN` global do servidor.
 
-**Bloqueio externo (não resolvível com código):** o envio real e a
-conexão de produção exigem do dono: conta Meta Developer, Business
-Portfolio com verificação empresarial, número comercial por
-restaurante e token permanente do System User (`WA_ACCESS_TOKEN`).
-Sem `WA_APP_SECRET`/`WA_VERIFY_TOKEN`, o webhook responde 503
+**Teste gratuito (sem verificação empresarial):** o número de teste
+da Meta (WhatsApp Cloud API) é gratuito, vem com 1.000 mensagens de
+serviço/mês por número e aceita até 5 destinatários verificados. Para
+ele, o dono precisa: criar o app Meta, pegar o número de teste,
+adicionar o próprio WhatsApp como destinatário, assinar o webhook
+(`https://pedidoflow-api.silvioteed.workers.dev/api/whatsapp/webhook`)
+com o `WA_VERIFY_TOKEN` e configurar `WA_APP_SECRET` e
+`WA_ACCESS_TOKEN` como segredos do Worker. Sem
+`WA_APP_SECRET`/`WA_VERIFY_TOKEN`, o webhook responde 503
 (`webhook_nao_configurado`). Sem token, nenhuma mensagem é enviada —
 o pedido via webhook ainda é criado e a notificação fica pendente.
+
+**Produção (número comercial):** exige conta Meta Developer,
+Business Portfolio com verificação empresarial (2 a 7 dias úteis),
+número comercial por restaurante e token permanente do System User.
 Custos Meta no Brasil: utility/service US$ 0,0068 e marketing
 US$ 0,0625 por mensagem entregue (após 1.000 mensagens de serviço
 gratuitas/mês/número). Ver
@@ -230,7 +247,7 @@ devolvido nem registrado no log. Para ativar o envio, configurar
 Atualizado em 2026-12-09. O que já está provisionado:
 
 1. **Banco Neon Free criado** (projeto `pedidoflow`, São Paulo,
-   PostgreSQL 18): migrations aplicadas (17 tabelas, 17 políticas
+   PostgreSQL 18): migrations aplicadas (18 tabelas, 18 políticas
    RLS, 3 funções `auth_*`) e papel da aplicação `pf_app` com RLS
    verificado no banco real.
 2. **Cloudflare conectada** à conta do dono (silvioteed@gmail.com),
