@@ -8,7 +8,10 @@
  * nele. Sem dados fixos de demonstração e sem credenciais exibidas.
  */
 
-const API_BASE = (window.PEDIDOFLOW_API_BASE || '/api').replace(/\/$/, '');
+const API_BASE = (window.PEDIDOFLOW_API_BASE || '/api').replace(/\/$/, '').replace(/\/api$/, '');
+// A base é a origem da API, sem '/api' (os caminhos já incluem o
+// prefixo). A remoção do sufixo '/api' é uma proteção: se a config
+// trouxer a base com '/api', as chamadas não viram '/api/api/...'.
 const state = {
   token: sessionStorage.getItem('pf_token') || null,
   usuario: null,
@@ -254,7 +257,11 @@ function renderAuth() {
       e.preventDefault();
       const d = new FormData(e.target);
       try {
-        await api('POST', '/api/auth/setup-super-admin', { nome: d.get('nome'), email: d.get('email'), senha: d.get('senha') });
+        const out = await api('POST', '/api/auth/setup-super-admin', { nome: d.get('nome'), email: d.get('email'), senha: d.get('senha') });
+        // Guarda o token Bearer como no login: o cookie de sessão é
+        // SameSite=Lax e não é enviado no fetch entre origens
+        // (Pages -> Workers), então o `me` abaixo precisa do Bearer.
+        guardarSessao(out.token, out.usuario, null);
         const me = await api('GET', '/api/auth/me');
         state.usuario = me.usuario; state.restaurante = null;
         state.view = 'admin';

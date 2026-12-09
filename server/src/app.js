@@ -164,7 +164,11 @@ function createApp(pool, options = {}) {
     const body = await readBody(req);
     const out = await auth.setupSuperAdmin(pool, body);
     res.setHeader('Set-Cookie', sessionCookie(out.token, { secure: opts.cookieSecure, maxAgeSec: 12 * 3600 }));
-    sendJson(res, 201, { usuario: out.user });
+    // O token vai no corpo como em login/registro: o cliente web o
+    // guarda como Bearer. Só o cookie não basta quando o cliente está
+    // em outra origem (Pages x Workers): o cookie é SameSite=Lax e o
+    // navegador não o envia no fetch entre origens.
+    sendJson(res, 201, { usuario: out.user, token: out.token });
   };
 
   handlers.register = async (req, res) => {
