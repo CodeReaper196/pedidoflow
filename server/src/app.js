@@ -8,6 +8,7 @@
 const { withSession, ADMIN_CTX } = require('./session');
 const auth = require('./auth');
 const { auditLog } = require('./audit');
+const { cifrarTexto, decifrarTexto } = require('./crypto');
 const domain = require('../../src/domain');
 const wa = require('../../src/whatsapp');
 const chatbot = require('./chatbot');
@@ -175,6 +176,9 @@ function createApp(pool, options = {}) {
     waAppSecret: options.waAppSecret || process.env.WA_APP_SECRET || '',
     waVerifyToken: options.waVerifyToken || process.env.WA_VERIFY_TOKEN || '',
     waAccessToken: options.waAccessToken || process.env.WA_ACCESS_TOKEN || '',
+    metaAppId: options.metaAppId || process.env.META_APP_ID || '',
+    metaAppSecret: options.metaAppSecret || process.env.META_APP_SECRET || '',
+    waTokenKey: options.waTokenKey || process.env.WHATSAPP_TOKEN_KEY || '',
     cookieSecure: options.cookieSecure ?? (process.env.COOKIE_SECURE === 'true'),
     ...options,
   };
@@ -876,32 +880,112 @@ function createApp(pool, options = {}) {
   handlers.getWaConfig = async (req, res) => {
     const user = await requireAuth(req, ['owner', 'manager']);
     const row = await withSession(pool, ctxFor(user), async (client) => {
-      const r = await client.query('SELECT restaurant_id, phone_number_id, waba_id, numero_exibicao, status FROM wa_configs WHERE restaurant_id = $1', [tenantId(user)]);
+      const r = await client.query('SELECT restaurant_id, phone_number_id, waba_id, numero_exibicao, status, embedded_config_id, token_cifrado FROM wa_configs WHERE restaurant_id = $1', [tenantId(user)]);
       return r.rows[0] || null;
     });
-    sendJson(res, 200, { configuracao: row, token_configurado: !!opts.waAccessToken, token_nunca_armazenado_no_banco: true });
+    const configuracao = row ? { ...row, token_cifrado: undefined } : null;
+    sendJson(res, 200, {
+      configuracao,
+      token_configurado: !!opts.waAccessToken,
+      token_restaurante_configurado: !!(row && row.token_cifrado),
+      token_restaurante_cifrado_no_banco: !!(row && row.token_cifrado),
+      meta_app_id: opts.metaAppId || null,
+      meta_app_id_configurado: !!opts.metaAppId,
+      embedded_signup_configurado: !!(opts.metaAppId && opts.metaAppSecret && opts.waTokenKey),
+    });
   };
 
   handlers.putWaConfig = async (req, res) => {
     const user = await requireAuth(req, ['owner', 'manager']);
     const body = await readBody(req);
-    if (body.token !== undefined || body.access_token !== undefined || body.accessToken !== undefined) {
+    if (body.token !== undefined || body.access_token !== undefined || body.accessToken !== undefined || body.token_cifrado !== undefined) {
       throw badRequest('o token da Meta não deve ser enviado pela API; configure-o por variável de ambiente no servidor');
     }
     if (body.status && !['desconectado', 'teste', 'conectado'].includes(body.status)) throw badRequest('status inválido');
     const row = await withSession(pool, ctxFor(user), async (client) => {
       const r = await client.query(
-        `INSERT INTO wa_configs (restaurant_id, phone_number_id, waba_id, numero_exibicao, status)
-         VALUES ($1,$2,$3,$4,$5)
+        `INSERT INTO wa_configs (restaurant_id, phone_number_id, waba_id, numero_exibicao, status, embedded_config_id)
+         VALUES ($1,$2,$3,$4,$5,$6)
          ON CONFLICT (restaurant_id) DO UPDATE SET phone_number_id = EXCLUDED.phone_number_id, waba_id = EXCLUDED.waba_id,
-           numero_exibicao = EXCLUDED.numero_exibicao, status = EXCLUDED.status, updated_at = now()
-         RETURNING restaurant_id, phone_number_id, waba_id, numero_exibicao, status`,
-        [tenantId(user), body.phone_number_id || null, body.waba_id || null, body.numero_exibicao || null, body.status || 'desconectado'],
+           numero_exibicao = EXCLUDED.numero_exibicao, status = EXCLUDED.status, embedded_config_id = EXCLUDED.embedded_config_id, updated_at = now()
+         RETURNING restaurant_id, phone_number_id, waba_id, numero_exibicao, status, embedded_config_id`,
+        [tenantId(user), body.phone_number_id || null, body.waba_id || null, body.numero_exibicao || null, body.status || 'desconectado', body.embedded_config_id || null],
       );
       await auditLog(client, { restaurantId: tenantId(user), actorId: user.id, acao: 'whatsapp.config_update', entidade: 'wa_config', entidadeId: r.rows[0].restaurant_id, detalhe: { status: r.rows[0].status } });
       return r.rows[0];
     });
-    sendJson(res, 200, { configuracao: row, token_configurado: !!opts.waAccessToken });
+    sendJson(res, 200, { configuracao: row, token_configurado: !!opts.waAccessToken, meta_app_id_configurado: !!opts.metaAppId });
+  };
+
+  /** GET na Graph API com o token do usuário (Embedded Signup). */
+  async function graphGet(caminho, token) {
+    const res = await fetch(`https://graph.facebook.com/${wa.GRAPH_API_VERSION}/${caminho}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const dados = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = (dados.error && dados.error.message) || `Graph API devolveu ${res.status}`;
+      throw new Error(`Meta: ${msg}`);
+    }
+    return dados;
+  }
+
+  /**
+   * Embedded Signup da Meta (WhatsApp): troca o `code` devolvido pelo
+   * login do Facebook por um token de acesso, localiza a conta do
+   * WhatsApp Business e o número do restaurante e salva os IDs na
+   * configuração. O token é guardado CIFRADO (nunca em texto claro) e
+   * NUNCA é devolvido na resposta. Sem META_APP_ID, META_APP_SECRET e
+   * WHATSAPP_TOKEN_KEY configurados no servidor, devolve 503.
+   */
+  handlers.embeddedSignupExchange = async (req, res) => {
+    const user = await requireAuth(req, ['owner', 'manager']);
+    const body = await readBody(req);
+    if (!body.code || typeof body.code !== 'string') throw badRequest('code do Embedded Signup é obrigatório');
+    if (!opts.metaAppId || !opts.metaAppSecret) {
+      sendJson(res, 503, { erro: 'Embedded Signup não configurado no servidor: META_APP_ID/META_APP_SECRET ausentes', codigo: 'embedded_signup_nao_configurado' });
+      return;
+    }
+    if (!opts.waTokenKey) {
+      sendJson(res, 503, { erro: 'Embedded Signup não configurado no servidor: WHATSAPP_TOKEN_KEY ausente', codigo: 'embedded_signup_nao_configurado' });
+      return;
+    }
+    const params = new URLSearchParams({
+      client_id: opts.metaAppId, client_secret: opts.metaAppSecret, code: body.code,
+    });
+    const troca = await fetch(`https://graph.facebook.com/${wa.GRAPH_API_VERSION}/oauth/access_token?${params.toString()}`);
+    const dadosTroca = await troca.json().catch(() => ({}));
+    if (!troca.ok) {
+      const msg = (dadosTroca.error && dadosTroca.error.message) || `Graph API devolveu ${troca.status}`;
+      sendJson(res, 502, { erro: `Meta recusou o code: ${msg}`, codigo: 'embedded_signup_recusado' });
+      return;
+    }
+    const tokenUsuario = dadosTroca.access_token;
+    if (!tokenUsuario) { sendJson(res, 502, { erro: 'Meta não devolveu token de acesso', codigo: 'embedded_signup_recusado' }); return; }
+    const eu = await graphGet('me?fields=id,name', tokenUsuario);
+    const empresas = await graphGet(`${eu.id}/businesses`, tokenUsuario);
+    const empresa = (empresas.data || [])[0];
+    if (!empresa) { sendJson(res, 502, { erro: 'nenhuma empresa encontrada na conta Meta', codigo: 'embedded_signup_sem_empresa' }); return; }
+    const contas = await graphGet(`${empresa.id}/owned_whatsapp_business_accounts`, tokenUsuario);
+    const waba = (contas.data || [])[0];
+    if (!waba) { sendJson(res, 502, { erro: 'nenhuma conta do WhatsApp Business encontrada na empresa', codigo: 'embedded_signup_sem_waba' }); return; }
+    const numeros = await graphGet(`${waba.id}/phone_numbers`, tokenUsuario);
+    const numero = (numeros.data || [])[0];
+    if (!numero) { sendJson(res, 502, { erro: 'nenhum número de telefone encontrado na conta do WhatsApp Business', codigo: 'embedded_signup_sem_numero' }); return; }
+    const tokenCifrado = cifrarTexto(tokenUsuario, opts.waTokenKey);
+    const row = await withSession(pool, ctxFor(user), async (client) => {
+      const r = await client.query(
+        `INSERT INTO wa_configs (restaurant_id, phone_number_id, waba_id, numero_exibicao, status, token_cifrado)
+         VALUES ($1,$2,$3,$4,'teste',$5)
+         ON CONFLICT (restaurant_id) DO UPDATE SET phone_number_id = EXCLUDED.phone_number_id, waba_id = EXCLUDED.waba_id,
+           numero_exibicao = EXCLUDED.numero_exibicao, status = 'teste', token_cifrado = EXCLUDED.token_cifrado, updated_at = now()
+         RETURNING restaurant_id, phone_number_id, waba_id, numero_exibicao, status`,
+        [tenantId(user), String(numero.id), String(waba.id), numero.display_phone_number || null, tokenCifrado],
+      );
+      await auditLog(client, { restaurantId: tenantId(user), actorId: user.id, acao: 'whatsapp.embedded_signup', entidade: 'wa_config', entidadeId: r.rows[0].restaurant_id, detalhe: { waba_id: String(waba.id) } });
+      return r.rows[0];
+    });
+    sendJson(res, 200, { configuracao: row, token_salvo: true, token_restaurante_configurado: true });
   };
 
   handlers.whatsappVerify = async (req, res, params, query) => {
@@ -933,11 +1017,18 @@ function createApp(pool, options = {}) {
         const phoneNumberId = value.metadata && value.metadata.phone_number_id;
         if (!phoneNumberId) continue;
         const restaurant = await withSession(pool, ADMIN_CTX, async (client) => {
-          const r = await client.query('SELECT restaurant_id FROM wa_configs WHERE phone_number_id = $1', [phoneNumberId]);
+          const r = await client.query('SELECT restaurant_id, token_cifrado FROM wa_configs WHERE phone_number_id = $1', [phoneNumberId]);
           return r.rows[0] || null;
         });
         if (!restaurant) continue;
         const restaurantId = restaurant.restaurant_id;
+        // Token de envio: o do próprio restaurante (cifrado no banco) tem
+        // prioridade; sem ele, o token global do servidor (WA_ACCESS_TOKEN).
+        let tokenEnvio = opts.waAccessToken;
+        if (restaurant.token_cifrado && opts.waTokenKey) {
+          try { tokenEnvio = decifrarTexto(restaurant.token_cifrado, opts.waTokenKey); }
+          catch { tokenEnvio = opts.waAccessToken; }
+        }
         const nomePerfil = (value.contacts && value.contacts[0] && value.contacts[0].profile && value.contacts[0].profile.name) || null;
         for (const msg of value.messages || []) {
           if (msg.type !== 'text' || !msg.text || !msg.text.body) continue;
@@ -1015,9 +1106,9 @@ function createApp(pool, options = {}) {
             resposta = `Pedido #${resultado.pedido.numero} confirmado! ✅\n\nTotal: ${total}\nPagamento pendente — o restaurante confirma o pagamento.\nObrigado! Qualquer coisa, é só chamar.`;
           }
           let enviado = false;
-          if (resposta && opts.waAccessToken) {
+          if (resposta && tokenEnvio) {
             try {
-              await wa.enviarMensagemTexto({ phoneNumberId, para: waId, texto: resposta, accessToken: opts.waAccessToken });
+              await wa.enviarMensagemTexto({ phoneNumberId, para: waId, texto: resposta, accessToken: tokenEnvio });
               enviado = true;
             } catch (err) {
               console.error('[whatsapp] falha ao responder', waId, err.message);
@@ -1150,6 +1241,7 @@ function buildRoutes(handlers) {
     ['GET', /^\/api\/kitchen$/, handlers.kitchen],
     ['GET', /^\/api\/whatsapp\/config$/, handlers.getWaConfig],
     ['PUT', /^\/api\/whatsapp\/config$/, handlers.putWaConfig],
+    ['POST', /^\/api\/whatsapp\/embedded-signup\/exchange$/, handlers.embeddedSignupExchange],
     ['GET', /^\/api\/whatsapp\/webhook$/, handlers.whatsappVerify],
     ['POST', /^\/api\/whatsapp\/webhook$/, handlers.whatsappWebhook],
     ['GET', /^\/api\/audit$/, handlers.listAudit],

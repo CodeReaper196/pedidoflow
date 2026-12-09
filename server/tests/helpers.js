@@ -85,6 +85,9 @@ async function startTestServer() {
     waAppSecret: 'segredo-teste-whatsapp',
     waVerifyToken: 'token-verificacao-teste',
     waAccessToken: '',
+    metaAppId: 'app-teste',
+    metaAppSecret: 'segredo-app-teste',
+    waTokenKey: 'chave-teste-whatsapp',
     cookieSecure: false,
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

@@ -127,3 +127,43 @@ test('configuração de WhatsApp nunca aceita token no corpo', async () => {
   });
   assert.equal(r.status, 400);
 });
+
+test('Embedded Signup: troca o code, salva os IDs e o token cifrado — sem devolver o token', async () => {
+  const realFetch = global.fetch;
+  const rotas = {
+    '/oauth/access_token': { access_token: 'TOKEN-USUARIO-TESTE', token_type: 'bearer', expires_in: 3600 },
+    '/me?fields=id,name': { id: 'usuario-1', name: 'Teste' },
+    '/usuario-1/businesses': { data: [{ id: 'empresa-1', name: 'Empresa Teste' }] },
+    '/empresa-1/owned_whatsapp_business_accounts': { data: [{ id: 'waba-1', name: 'WABA Teste' }] },
+    '/waba-1/phone_numbers': { data: [{ id: '5511999999999', display_phone_number: '+55 11 99999-9999', verified_name: 'Bella Massa' }] },
+  };
+  global.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.startsWith('https://graph.facebook.com/')) {
+      const caminho = u.replace('https://graph.facebook.com/v21.0', '');
+      const chave = Object.keys(rotas).find((k) => caminho.startsWith(k));
+      if (!chave) return { ok: false, status: 404, json: async () => ({ error: { message: 'rota não mockada' } }) };
+      return { ok: true, status: 200, json: async () => rotas[chave] };
+    }
+    return realFetch(url, opts);
+  };
+  try {
+    const semCode = await req(ctx.baseUrl, 'POST', '/api/whatsapp/embedded-signup/exchange', { token: W.token, body: {} });
+    assert.equal(semCode.status, 400);
+    const r = await req(ctx.baseUrl, 'POST', '/api/whatsapp/embedded-signup/exchange', { token: W.token, body: { code: 'CODIGO-TESTE' } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.configuracao.phone_number_id, '5511999999999');
+    assert.equal(r.body.configuracao.waba_id, 'waba-1');
+    assert.equal(r.body.configuracao.status, 'teste');
+    assert.equal(r.body.token_salvo, true);
+    assert.ok(!JSON.stringify(r.body).includes('TOKEN-USUARIO-TESTE'), 'o token nunca volta na resposta');
+    const cfg = await req(ctx.baseUrl, 'GET', '/api/whatsapp/config', { token: W.token });
+    assert.equal(cfg.body.token_restaurante_configurado, true);
+    assert.equal(cfg.body.meta_app_id_configurado, true);
+    assert.equal(cfg.body.embedded_signup_configurado, true);
+    assert.ok(!JSON.stringify(cfg.body).includes('TOKEN-USUARIO-TESTE'), 'o token nunca aparece na configuração');
+    assert.ok(!('token_cifrado' in (cfg.body.configuracao || {})), 'o campo cifrado não é exposto');
+  } finally {
+    global.fetch = realFetch;
+  }
+});

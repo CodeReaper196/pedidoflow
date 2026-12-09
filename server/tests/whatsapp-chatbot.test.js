@@ -177,3 +177,12 @@ test('enviarMensagemTexto sem token não envia; erro da Meta lança exceção', 
     /envio WhatsApp falhou \(400\)/,
   );
 });
+
+test('cifrar/decifrar o token do restaurante: volta e meia com a chave certa, inútil sem ela', () => {
+  const { cifrarTexto, decifrarTexto } = require('../src/crypto');
+  const cifrado = cifrarTexto('TOKEN-SECRETO-123', 'chave-mestra-teste');
+  assert.notEqual(cifrado, 'TOKEN-SECRETO-123');
+  assert.equal(decifrarTexto(cifrado, 'chave-mestra-teste'), 'TOKEN-SECRETO-123');
+  assert.throws(() => decifrarTexto(cifrado, 'chave-errada'));
+  assert.throws(() => cifrarTexto('x', ''));
+});

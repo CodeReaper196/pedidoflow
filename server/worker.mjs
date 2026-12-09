@@ -24,6 +24,9 @@ export default {
         waAppSecret: env.WA_APP_SECRET || '',
         waVerifyToken: env.WA_VERIFY_TOKEN || '',
         waAccessToken: env.WA_ACCESS_TOKEN || '',
+        metaAppId: env.META_APP_ID || '',
+        metaAppSecret: env.META_APP_SECRET || '',
+        waTokenKey: env.WHATSAPP_TOKEN_KEY || '',
         cookieSecure: true,
         allowedOrigins: ['https://pedidoflow-web.pages.dev'],
       });

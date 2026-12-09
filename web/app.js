@@ -668,14 +668,24 @@ async function renderConfig() {
 async function renderWhatsapp() {
   const out = await api('GET', '/api/whatsapp/config');
   const c = out.configuracao || {};
+  const emb = out.embedded_signup_configurado;
+  const embPronto = emb && c.embedded_config_id;
   $view.innerHTML = `
     <div class="card"><h2>WhatsApp — conexão oficial</h2>
-      <p class="muted">Status atual: <strong>${esc(c.status || 'desconectado')}</strong> · Conexão configurada: <strong>${out.token_configurado ? 'sim' : 'não'}</strong>.</p>
-      <p class="muted">Para receber pedidos pelo WhatsApp, o restaurante precisa da conta comercial da Meta verificada, com um número comercial e a conexão autorizada. Sem isso, os pedidos pelo WhatsApp ficam indisponíveis.</p>
+      <p class="muted">Status atual: <strong>${esc(c.status || 'desconectado')}</strong> · Conexão configurada: <strong>${out.token_configurado || out.token_restaurante_configurado ? 'sim' : 'não'}</strong>.</p>
+      <p class="muted">Para receber pedidos pelo WhatsApp, o restaurante conecta um número da Meta. O número de teste da Meta é gratuito e não exige verificação empresarial; o número comercial de produção exige conta comercial verificada.</p>
+      ${embPronto ? `
+      <div class="acoes" style="margin-bottom:12px"><button type="button" id="b-emb">Conectar com WhatsApp</button></div>
+      <p class="muted">Conecta o número do restaurante pela conta da Meta (Embedded Signup). O token fica guardado cifrado no servidor e nunca aparece nesta tela.</p>`
+      : emb ? `
+      <p class="muted">O Embedded Signup está configurado no servidor, mas falta o <strong>ID da configuração</strong> criado no painel da Meta. Informe-o no campo abaixo e salve para ativar o botão "Conectar com WhatsApp".</p>`
+      : `
+      <p class="muted">O Embedded Signup ainda não está configurado no servidor (precisa do app da Meta). Enquanto isso, use a configuração manual abaixo com o número de teste da Meta.</p>`}
       <form id="f-wa">
         <label>Phone Number ID <input name="phone_number_id" value="${esc(c.phone_number_id || '')}"></label>
         <label>WABA ID <input name="waba_id" value="${esc(c.waba_id || '')}"></label>
         <label>Número exibido <input name="numero_exibicao" value="${esc(c.numero_exibicao || '')}"></label>
+        <label>ID da configuração do Embedded Signup <input name="embedded_config_id" value="${esc(c.embedded_config_id || '')}" placeholder="criado no painel da Meta"></label>
         <label>Status <select name="status">
           ${['desconectado', 'teste', 'conectado'].map((s) => `<option ${c.status === s ? 'selected' : ''}>${s}</option>`).join('')}
         </select></label>
@@ -690,10 +700,38 @@ async function renderWhatsapp() {
         phone_number_id: d.get('phone_number_id') || null,
         waba_id: d.get('waba_id') || null,
         numero_exibicao: d.get('numero_exibicao') || null,
+        embedded_config_id: d.get('embedded_config_id') || null,
         status: d.get('status'),
       });
       mostrarMsg('Configuração do WhatsApp salva.', 'ok'); render();
     } catch (err) { mostrarMsg(err.message, 'erro'); }
+  });
+  const btnEmb = $view.querySelector('#b-emb');
+  if (btnEmb) btnEmb.addEventListener('click', async () => {
+    try {
+      await carregarSdkFacebook(out.meta_app_id);
+      window.FB.login(async (resp) => {
+        try {
+          if (!resp.authResponse || !resp.authResponse.code) { mostrarMsg('Conexão cancelada ou não autorizada.', 'erro'); return; }
+          const r = await api('POST', '/api/whatsapp/embedded-signup/exchange', { code: resp.authResponse.code });
+          mostrarMsg(`WhatsApp conectado! Número ${r.configuracao.numero_exibicao || ''} pronto para testes.`, 'ok');
+          render();
+        } catch (err) { mostrarMsg(err.message, 'erro'); }
+      }, { config_id: c.embedded_config_id, response_type: 'code', override_default_response_type: true, scope: 'whatsapp_business_management,whatsapp_business_messaging' });
+    } catch (err) { mostrarMsg(err.message, 'erro'); }
+  });
+}
+
+/** Carrega o SDK do Facebook (login do Embedded Signup) sob demanda. */
+function carregarSdkFacebook(appId) {
+  return new Promise((resolve, reject) => {
+    if (window.FB) return resolve();
+    window.fbAsyncInit = () => { window.FB.init({ appId, autoLogAppEvents: true, xfbml: true, version: 'v21.0' }); resolve(); };
+    const s = document.createElement('script');
+    s.src = 'https://connect.facebook.net/pt_BR/sdk.js';
+    s.async = true; s.defer = true; s.crossOrigin = 'anonymous';
+    s.onerror = () => reject(new Error('não foi possível carregar o SDK do Facebook'));
+    document.head.appendChild(s);
   });
 }
 

@@ -45,4 +45,31 @@ function sha256(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
 }
 
-module.exports = { hashPassword, verifyPassword, randomToken, sha256 };
+/**
+ * Cifra um texto com AES-256-GCM. A chave mestra vem do ambiente
+ * (nunca versionada). Devolve "iv:tag:cifrado" em base64. Sem a chave,
+ * o valor é inútil — é assim que o token do WhatsApp por restaurante
+ * fica guardado no banco.
+ */
+function cifrarTexto(texto, chaveMestra) {
+  if (!chaveMestra) throw new Error('chave de cifra não configurada');
+  const chave = crypto.createHash('sha256').update(String(chaveMestra)).digest();
+  const iv = crypto.randomBytes(12);
+  const cifra = crypto.createCipheriv('aes-256-gcm', chave, iv);
+  const cifrado = Buffer.concat([cifra.update(String(texto), 'utf8'), cifra.final()]);
+  const tag = cifra.getAuthTag();
+  return `${iv.toString('base64')}:${tag.toString('base64')}:${cifrado.toString('base64')}`;
+}
+
+/** Decifra um valor produzido por cifrarTexto. */
+function decifrarTexto(cifrado, chaveMestra) {
+  if (!chaveMestra) throw new Error('chave de cifra não configurada');
+  const [ivB64, tagB64, dadosB64] = String(cifrado).split(':');
+  if (!ivB64 || !tagB64 || !dadosB64) throw new Error('valor cifrado inválido');
+  const chave = crypto.createHash('sha256').update(String(chaveMestra)).digest();
+  const decifra = crypto.createDecipheriv('aes-256-gcm', chave, Buffer.from(ivB64, 'base64'));
+  decifra.setAuthTag(Buffer.from(tagB64, 'base64'));
+  return Buffer.concat([decifra.update(Buffer.from(dadosB64, 'base64')), decifra.final()]).toString('utf8');
+}
+
+module.exports = { hashPassword, verifyPassword, randomToken, sha256, cifrarTexto, decifrarTexto };
