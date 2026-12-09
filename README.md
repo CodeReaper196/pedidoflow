@@ -7,7 +7,7 @@ nenhum pacote instalado (zero dependências externas).
 > Este repositório é o **código de domínio + integração WhatsApp + schema**.
 > O aplicativo navegável (dashboard, cardápio, pedidos, KDS, Super Admin e
 > simulador de WhatsApp) foi entregue como artefato hospedado dentro do Muse
-> (`pedidoflow`). Não há URL pública nem repositório GitHub nesta entrega.
+> (`pedidoflow`). Repositório: https://github.com/CodeReaper196/pedidoflow — ainda sem URL pública de deploy.
 
 ## Como rodar
 
