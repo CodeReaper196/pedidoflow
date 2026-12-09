@@ -129,5 +129,5 @@ test('auditoria registra ações sensíveis e cada dono só vê a sua', async ()
   const auditA = await req(ctx.baseUrl, 'GET', '/api/audit', { token: A.token });
   assert.equal(auditA.status, 200);
   assert.ok(auditA.body.auditoria.every((e) => e.restaurant_id === A.restaurante.id || e.restaurant_id === null));
-  assert.ok(auditA.body.auditoria.some((e) => e.acao === 'auth.register'));
+  assert.ok(auditA.body.auditoria.some((e) => e.acao === 'restaurant.create'));
 });

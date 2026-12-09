@@ -1,8 +1,8 @@
 'use strict';
 // PedidoFlow — produção — teste de ponta a ponta com dois donos.
 // Sobe a API de verdade (HTTP) contra o PostgreSQL local e executa
-// via HTTP o fluxo completo: setup do Super Admin, registro e login
-// de dois donos em restaurantes diferentes, pedidos, isolamento
+// via HTTP o fluxo completo: setup do Super Admin, criação de dois
+// donos pelo Super Admin e login de dois donos em restaurantes
 // entre tenants (leituras e escritas), PIX bloqueando o preparo,
 // aprovação liberando, ciclo até concluído e logout revogando.
 //

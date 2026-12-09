@@ -1,9 +1,10 @@
 'use strict';
 // PedidoFlow — produção — testes de autenticação.
-// Cobre: setup do Super Admin (só uma vez), registro, login certo/errado,
-// logout revogando a sessão, recuperação (token com expiração, token
-// inválido rejeitado) e /me. Banco: ver server/tests/helpers.js
-// (PostgreSQL real quando disponível; senão pg-mem).
+// Cobre: setup do Super Admin (só uma vez), criação de restaurante +
+// conta do dono pelo Super Admin (não há auto-registro público), login
+// certo/errado, logout revogando a sessão, recuperação (token com
+// expiração, token inválido rejeitado) e /me. Banco: ver
+// server/tests/helpers.js (PostgreSQL real quando disponível; senão pg-mem).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -31,24 +32,31 @@ test('setup do Super Admin funciona uma vez e depois é bloqueado', async () => 
   assert.equal(r2.status, 403);
 });
 
-test('registro cria restaurante + conta do dono e já autentica', async () => {
+test('Super Admin cria restaurante + conta do dono; o dono entra autenticado', async () => {
   const out = await registerOwner(ctx.baseUrl, 'dono-a');
   assert.equal(out.usuario.papel, 'owner');
   assert.equal(out.restaurante.nome, 'Restaurante dono-a');
-  assert.ok(out.token, 'registro devolve sessão');
+  assert.ok(out.token, 'login do dono devolve sessão');
   const me = await req(ctx.baseUrl, 'GET', '/api/auth/me', { token: out.token });
   assert.equal(me.status, 200);
   assert.equal(me.body.usuario.email, 'dono-a@teste.pedidoflow.local');
   assert.equal(me.body.restaurante.nome, 'Restaurante dono-a');
 });
 
-test('registro rejeita e-mail duplicado e senha fraca', async () => {
-  const dup = await req(ctx.baseUrl, 'POST', '/api/auth/register', {
-    body: { nome: 'Outro', email: 'dono-a@teste.pedidoflow.local', senha: 'SenhaForte123', restaurante: { nome: 'Outro' } },
+test('auto-registro público não existe; Super Admin valida e-mail duplicado e senha fraca', async () => {
+  const registro = await req(ctx.baseUrl, 'POST', '/api/auth/register', {
+    body: { nome: 'Outro', email: 'outro@teste.pedidoflow.local', senha: 'SenhaForte123', restaurante: { nome: 'Outro' } },
+  });
+  assert.equal(registro.status, 404, 'não há rota pública de registro');
+  const { token: admin } = await login(ctx.baseUrl, 'admin@pedidoflow.local', 'SenhaForte123');
+  const dup = await req(ctx.baseUrl, 'POST', '/api/restaurants', {
+    token: admin,
+    body: { nome: 'Outro', owner: { nome: 'Outro', email: 'dono-a@teste.pedidoflow.local', senha: 'SenhaForte123' } },
   });
   assert.equal(dup.status, 409);
-  const fraca = await req(ctx.baseUrl, 'POST', '/api/auth/register', {
-    body: { nome: 'Fraco', email: 'fraco@teste.pedidoflow.local', senha: '123', restaurante: { nome: 'Fraco' } },
+  const fraca = await req(ctx.baseUrl, 'POST', '/api/restaurants', {
+    token: admin,
+    body: { nome: 'Fraco', owner: { nome: 'Fraco', email: 'fraco@teste.pedidoflow.local', senha: '123' } },
   });
   assert.equal(fraca.status, 400);
 });

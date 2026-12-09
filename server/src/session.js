@@ -29,7 +29,7 @@ async function withSession(pool, ctx, fn) {
   }
 }
 
-/** Contexto administrativo (setup/registro): só para operações que
+/** Contexto administrativo (setup/criação de tenant): só para operações que
  *  criam o primeiro Super Admin ou um novo tenant; nunca para ler
  *  dados de restaurante. */
 const ADMIN_CTX = { restaurantId: '', isSuperAdmin: true, sessionTokenHash: '' };

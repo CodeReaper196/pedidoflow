@@ -50,6 +50,12 @@ async function setupDatabase() {
     await pool.end().catch(() => {});
     const { newDb } = require('pg-mem');
     const db = newDb();
+    // pg-mem não implementa gen_random_uuid (usado como default dos
+    // ids uuid nas migrations); registra a função com o crypto nativo.
+    db.public.registerFunction({
+      name: 'gen_random_uuid', args: [], returns: 'uuid',
+      implementation: () => require('node:crypto').randomUUID(),
+    });
     const pgMem = db.adapters.createPg();
     const memPool = new pgMem.Pool();
     await applyMigrations(memPool, { compat: true });
@@ -115,17 +121,43 @@ function sessionTokenFrom(res) {
   return eq >= 0 ? decodeURIComponent(cookie.slice(eq + 1)) : null;
 }
 
-/** Registra um dono (restaurante + conta) e devolve {token, usuario, restaurante}. */
+/**
+ * Cria um dono (restaurante + conta) pelo fluxo do Super Admin e
+ * devolve {token, usuario, restaurante}.
+ *
+ * Não existe auto-registro público: só o Super Admin cria restaurantes
+ * e contas de dono (POST /api/restaurants, com o dono no corpo).
+ * O Super Admin de teste é criado uma vez por arquivo de teste
+ * (setup só funciona uma vez; depois, entra com login).
+ */
+const ADMIN_TESTE = { email: 'admin@pedidoflow.local', senha: 'SenhaForte123' };
+let adminToken = null;
+async function ensureAdmin(baseUrl) {
+  if (adminToken) return adminToken;
+  const setup = await req(baseUrl, 'POST', '/api/auth/setup-super-admin', {
+    body: { nome: 'Admin Plataforma', email: ADMIN_TESTE.email, senha: ADMIN_TESTE.senha },
+  });
+  if (setup.status === 201) {
+    adminToken = setup.body.token || sessionTokenFrom(setup);
+    return adminToken;
+  }
+  const l = await login(baseUrl, ADMIN_TESTE.email, ADMIN_TESTE.senha);
+  adminToken = l.token;
+  return adminToken;
+}
 async function registerOwner(baseUrl, tag) {
+  const admin = await ensureAdmin(baseUrl);
   const email = `${tag}@teste.pedidoflow.local`;
-  const r = await req(baseUrl, 'POST', '/api/auth/register', {
+  const r = await req(baseUrl, 'POST', '/api/restaurants', {
+    token: admin,
     body: {
-      nome: `Dono ${tag}`, email, senha: 'SenhaForte123',
-      restaurante: { nome: `Restaurante ${tag}`, cnpj: '12345678000190', telefone: '11999999999', endereco: 'Rua Teste, 1' },
+      nome: `Restaurante ${tag}`, cnpj: '12345678000190', telefone: '11999999999', endereco: 'Rua Teste, 1',
+      owner: { nome: `Dono ${tag}`, email, senha: 'SenhaForte123' },
     },
   });
-  if (r.status !== 201) throw new Error(`register ${tag} falhou (${r.status}): ${JSON.stringify(r.body)}`);
-  return { token: r.body.token || sessionTokenFrom(r), usuario: r.body.usuario, restaurante: r.body.restaurante, email };
+  if (r.status !== 201) throw new Error(`criar restaurante ${tag} falhou (${r.status}): ${JSON.stringify(r.body)}`);
+  const ownerLogin = await login(baseUrl, email, 'SenhaForte123');
+  return { token: ownerLogin.token, usuario: ownerLogin.usuario, restaurante: r.body.restaurante, email };
 }
 
 async function login(baseUrl, email, senha) {

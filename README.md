@@ -24,7 +24,7 @@ pedidoflow/code/
 │   └── tests/            # auth, isolation, orders, whatsapp, migrations
 │                         #   + e2e-two-owners (ponta a ponta, dois donos)
 ├── web/                  # CLIENTE WEB DE PRODUÇÃO (sem dependências, sem CDN)
-│   ├── index.html        # login genérico, registro, painel, cardápio,
+│   ├── index.html        # login genérico, painel, cardápio,
 │   ├── app.js            #   pedidos, clientes, pagamentos, KDS, config,
 │   ├── styles.css        #   WhatsApp, Super Admin, auditoria
 │   ├── config.js         # API_BASE_URL (padrão relativo '/api')
@@ -55,28 +55,29 @@ npm install
 export DATABASE_URL='postgres://pedidoflow_app:SENHA_FORTE@localhost:5432/pedidoflow'
 npm start   # http://localhost:3000 — cliente web de produção + API em /api
 # Primeiro uso: na tela inicial, "Primeiro acesso do Super Admin"
-# (só funciona uma vez); depois, donos se cadastram em
-# "Criar conta do meu restaurante".
+# (só funciona uma vez); depois, o Super Admin cria os restaurantes
+# e as contas dos donos.
 npm test    # testes antigos + testes do servidor (inclui o e2e de dois donos)
 npm run build
 ```
 
 ### Acesso — sem contas de demonstração (correção de privacidade, 09/12/2026)
 
-A tela pública de login é genérica: só campos de e-mail e senha, botão
-“Entrar” e botão “Criar conta do meu restaurante”. **Não há nenhuma conta
-fixa, nenhuma lista de contas, nenhum botão de acesso rápido e nenhuma
-senha exibida na interface pública.** As antigas contas de demonstração
-foram removidas do código e do README.
+A tela pública de login é genérica: só campos de e-mail e senha e botão
+“Entrar”. **Não há nenhuma conta fixa, nenhuma lista de contas, nenhum
+botão de acesso rápido, nenhum auto-registro e nenhuma senha exibida na
+interface pública.** As antigas contas de demonstração foram removidas
+do código e do README.
 
 - **Primeiro uso**: uma tela de configuração inicial pede que o dono
   defina o acesso do Super Admin (e-mail + senha escolhidos por ele).
   Depois disso essa tela some e as credenciais nunca são exibidas.
 - **Super Admin**: acesso separado e discreto (“Acesso do Super Admin”),
   só com e-mail e senha — sem credenciais exibidas em nenhuma tela.
-- **Dono de restaurante**: cria sua conta pelo auto-registro (cadastro do
-  restaurante + e-mail único + senha escolhida por ele). Cada restaurante
-  nasce como tenant isolado, com dados próprios e vazios.
+- **Dono de restaurante**: a conta é criada pelo Super Admin (cadastro
+  do restaurante + e-mail único + senha). O dono entra com essa conta e
+  configura o restaurante. Cada restaurante nasce como tenant isolado,
+  com dados próprios e vazios.
 - **Logout** limpa a sessão por completo; um novo navegador/perfil começa
   na tela de login genérica, sem sessão nem dados de outro dono.
 - **Isolamento**: cada dono só vê/edita/exclui os dados do seu restaurante
@@ -261,11 +262,11 @@ nenhum dado de pagamento informado.
 ## Status
 
 - Cliente web de produção (`web/`): **implementado** — login genérico,
-  registro de dono, primeiro acesso do Super Admin, recuperação de
-  senha, painel, cardápio, pedidos, clientes, pagamentos com aprovação
-  manual do PIX, KDS, configurações, WhatsApp, Super Admin e auditoria;
-  fala somente com a API de produção (token em `sessionStorage` apenas
-  como sessão — nenhum dado fica no navegador).
+  conta de dono criada pelo Super Admin, primeiro acesso do Super Admin,
+  recuperação de senha, painel, cardápio, pedidos, clientes, pagamentos
+  com aprovação manual do PIX, KDS, configurações, WhatsApp, Super Admin
+  e auditoria; fala somente com a API de produção (token em
+  `sessionStorage` apenas como sessão — nenhum dado fica no navegador).
 - Servidor de produção (`server/` + `db/migrations/`): **implementado e
   testado** — auth real (scrypt, sessões, RBAC), PostgreSQL com RLS,
   webhook do WhatsApp com HMAC e trilha de auditoria. Teste de ponta a
@@ -280,8 +281,9 @@ nenhum dado de pagamento informado.
   dono com e-mail único; restaurante desativado não faz login.
   Teste: `tests/admin-crud.test.js` (fluxo completo, 27/27 testes no total).
 - Privacidade do login (correção de 09/12/2026): **implementado e testado**
-  — tela de login genérica sem credenciais, auto-registro do dono,
-  Super Admin definido na configuração inicial e separado, logout total,
+  — tela de login genérica sem credenciais, sem auto-registro (só o
+  Super Admin cria contas), Super Admin definido na configuração
+  inicial e separado, logout total,
   migração que descarta bancos antigos com contas fixas, e banner
   “VERSÃO DEMONSTRAÇÃO” em todas as telas. Teste:
   `tests/security-privacy.test.js` (dois armazenamentos independentes

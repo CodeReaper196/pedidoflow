@@ -20,7 +20,7 @@ server/
     ├── app.js          # rotas HTTP (auth, restaurantes, menu, pedidos,
     │                   #   clientes, pagamentos, cozinha, WhatsApp, auditoria)
     │                   #   + createFetchHandler (mesmas rotas, para o Worker)
-    ├── auth.js         # registro/login/logout/recuperação/reset de senha
+    ├── auth.js         # login/logout/recuperação/reset de senha
     ├── crypto.js       # scrypt (senhas) + tokens opacos (sha256 no banco)
     ├── db.js           # createPool: `pg` local ou Neon por URL
     ├── db-neon.js      # pool do Neon (@neondatabase/serverless, WebSocket)
@@ -169,7 +169,7 @@ Postgres real não estiver acessível, o harness cai para `pg-mem`
 (o arquivo `migrations.test.js` avisa isso no log).
 
 Cobertura (`server/tests/`): setup do Super Admin (só uma vez),
-registro/login/logout, recuperação/reset de senha, isolamento entre
+criação de restaurante + conta do dono pelo Super Admin, login/logout,
 dois donos em todas as rotas sensíveis + RLS direto em SQL,
 cardápio, pedido com total calculado no servidor, PIX bloqueando a
 produção, aprovação manual liberando, ciclo completo do pedido,
@@ -253,6 +253,6 @@ da plataforma sem WhatsApp ao vivo.
   todas); `.gitignore` cobre `.env` e `node_modules/`.
 - Erros: respostas genéricas ao cliente (`erro interno do servidor`),
   detalhes só no log do servidor.
-- Auditoria: `audit_logs` registra login, registro, CRUD de
+- Auditoria: `audit_logs` registra login, CRUD de
   restaurante, aprovação/recusa de PIX, cancelamento e alterações
   de cardápio, com ator e tenant.

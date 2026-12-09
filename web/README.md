@@ -13,10 +13,10 @@ demonstração e sem credenciais exibidas na tela de login.
 
 ## Telas
 
-- Login genérico (e-mail + senha), registro de dono (cria o
-  restaurante + a conta), primeiro acesso do Super Admin (só uma
-  vez), recuperação e redefinição de senha, logout (revoga a sessão
-  no servidor).
+- Login genérico (e-mail + senha), conta de dono criada pelo Super
+  Admin (cria o restaurante + a conta), primeiro acesso do Super Admin
+  (só uma vez), recuperação e redefinição de senha, logout (revoga a
+  sessão no servidor).
 - Painel (KPIs do dia), Cardápio (categorias e produtos com tamanhos,
   sabores e adicionais), Pedidos (criar, listar com filtro, avançar,
   cancelar com motivo), Clientes, Pagamentos (PIX pendente com
@@ -51,8 +51,8 @@ npm start   # http://localhost:3000 — abre o cliente web; a API fica em /api
 
 # 4. Primeiro uso (nenhuma conta fixa existe)
 # Na tela inicial, use "Primeiro acesso do Super Admin" para criar a
-# conta da plataforma; depois, donos se cadastram em "Criar conta do
-# meu restaurante" ou são criados pelo Super Admin.
+# conta da plataforma; depois, o Super Admin cria os restaurantes e
+# as contas dos donos.
 ```
 
 Para apontar o cliente para outra origem da API, edite
@@ -70,7 +70,7 @@ npm run test:server # só o servidor
 
 O teste de ponta a ponta (`server/tests/e2e-two-owners.test.js`)
 sobe a API de verdade contra o PostgreSQL local e executa via HTTP:
-setup do Super Admin, registro e login de dois donos, pedidos,
+setup do Super Admin, criação de dois donos pelo Super Admin e login,
 isolamento entre tenants, PIX bloqueando o preparo, aprovação
 liberando, ciclo até concluído e logout revogando a sessão.
 

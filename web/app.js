@@ -180,13 +180,14 @@ async function render() {
 function renderAuth() {
   const tab = state.authTab;
   const tabs = [
-    ['login', 'Entrar'], ['registro', 'Criar conta do meu restaurante'],
+    ['login', 'Entrar'],
     ['setup', 'Primeiro acesso do Super Admin'], ['recuperar', 'Recuperar senha'],
   ];
   $view.innerHTML = `
     <div class="card" style="max-width:560px;margin:0 auto">
       <h2>Entrar no PedidoFlow</h2>
       <p class="muted">Acesso com e-mail e senha. Nenhuma credencial é exibida nesta tela.</p>
+      <p class="muted">As contas são criadas pelo administrador da plataforma. Se você ainda não tem acesso, peça ao administrador.</p>
       <div class="acoes" style="margin:12px 0">${tabs.map(([id, r]) =>
         `<button data-tab="${id}" class="${tab === id ? '' : 'secundario'}">${r}</button>`).join('')}</div>
       <div id="auth-form"></div>
@@ -212,38 +213,6 @@ function renderAuth() {
         state.usuario = me.usuario; state.restaurante = me.restaurante || null;
         state.view = state.usuario.papel === 'super_admin' ? 'admin' : 'dashboard';
         mostrarMsg('Login realizado.', 'ok');
-        render();
-      } catch (err) { mostrarMsg(err.message, 'erro'); }
-    });
-  } else if (tab === 'registro') {
-    f.innerHTML = `<form id="f-reg">
-      <label>Seu nome <input name="nome" required></label>
-      <label>Seu e-mail <input name="email" type="email" required autocomplete="email"></label>
-      <label>Senha (mínimo 8 caracteres) <input name="senha" type="password" required minlength="8" autocomplete="new-password"></label>
-      <h3>Restaurante</h3>
-      <label>Nome do restaurante <input name="r_nome" required></label>
-      <div class="linha">
-        <label>CNPJ (opcional, 14 dígitos) <input name="r_cnpj" inputmode="numeric"></label>
-        <label>Telefone <input name="r_telefone"></label>
-      </div>
-      <label>E-mail do restaurante <input name="r_email" type="email"></label>
-      <label>Endereço <input name="r_endereco"></label>
-      <div class="acoes"><button type="submit">Criar restaurante e conta</button></div></form>`;
-    f.querySelector('#f-reg').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const d = new FormData(e.target);
-      try {
-        const out = await api('POST', '/api/auth/register', {
-          nome: d.get('nome'), email: d.get('email'), senha: d.get('senha'),
-          restaurante: {
-            nome: d.get('r_nome'), cnpj: d.get('r_cnpj') || undefined,
-            telefone: d.get('r_telefone') || undefined, email: d.get('r_email') || undefined,
-            endereco: d.get('r_endereco') || undefined,
-          },
-        });
-        guardarSessao(out.token, out.usuario, out.restaurante);
-        state.view = 'dashboard';
-        mostrarMsg('Restaurante criado. Bem-vindo ao PedidoFlow.', 'ok');
         render();
       } catch (err) { mostrarMsg(err.message, 'erro'); }
     });

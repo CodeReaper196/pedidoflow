@@ -14,7 +14,7 @@
 const { hashPassword, verifyPassword, randomToken, sha256 } = require('./crypto');
 const { withSession, ADMIN_CTX } = require('./session');
 const { auditLog } = require('./audit');
-const { badRequest, unauthorized, forbidden, conflict, isEmail, isNonEmptyString, isCnpj } = require('./validation');
+const { badRequest, unauthorized, forbidden, conflict, isEmail, isNonEmptyString } = require('./validation');
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12h
 const RESET_TTL_MS = 60 * 60 * 1000; // 1h
@@ -124,49 +124,6 @@ async function logout(pool, token) {
   });
 }
 
-/** Registro de dono: cria o restaurante (tenant) + a conta do dono.
- *  E-mail único em toda a plataforma; senha mínima de 8 caracteres. */
-async function registerOwner(pool, data) {
-  const { nome, email, senha, restaurante } = data || {};
-  if (!isNonEmptyString(nome, 100)) throw badRequest('nome do responsável é obrigatório');
-  if (!isEmail(email)) throw badRequest('e-mail inválido');
-  if (typeof senha !== 'string' || senha.length < 8) throw badRequest('a senha precisa ter ao menos 8 caracteres');
-  if (!restaurante || !isNonEmptyString(restaurante.nome, 150)) throw badRequest('nome do restaurante é obrigatório');
-  if (restaurante.cnpj !== undefined && !isCnpj(restaurante.cnpj)) throw badRequest('CNPJ inválido (14 dígitos)');
-
-  return withSession(pool, ADMIN_CTX, async (client) => {
-    const existente = await getUserByEmail(client, email.trim().toLowerCase());
-    if (existente) throw conflict('já existe uma conta com este e-mail');
-    const slugBase = restaurante.nome.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
-      .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'restaurante';
-    let slug = slugBase;
-    for (let i = 2; ; i++) {
-      const r = await client.query('SELECT id FROM restaurants WHERE slug = $1', [slug]);
-      if (r.rows.length === 0) break;
-      slug = `${slugBase}-${i}`;
-    }
-    const rest = await client.query(
-      `INSERT INTO restaurants (nome, slug, cnpj, telefone, email, endereco)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [restaurante.nome.trim(), slug, restaurante.cnpj || null, restaurante.telefone || null,
-       restaurante.email || null, restaurante.endereco || null],
-    );
-    const restaurant = rest.rows[0];
-    const user = await client.query(
-      `INSERT INTO users (restaurant_id, nome, email, senha_hash, papel)
-       VALUES ($1, $2, $3, $4, 'owner') RETURNING *`,
-      [restaurant.id, nome.trim(), email.trim().toLowerCase(), hashPassword(senha)],
-    );
-    await client.query(
-      `INSERT INTO wa_configs (restaurant_id) VALUES ($1) ON CONFLICT (restaurant_id) DO NOTHING`,
-      [restaurant.id],
-    );
-    await auditLog(client, { restaurantId: restaurant.id, actorId: user.rows[0].id, acao: 'auth.register', entidade: 'restaurant', entidadeId: restaurant.id, detalhe: { nome: restaurant.nome } });
-    const session = await createSessionRecord(client, user.rows[0]);
-    return { user: publicUser(user.rows[0]), restaurant, token: session.token, expiresAt: session.expiresAt };
-  });
-}
-
 /** Setup do primeiro Super Admin: só funciona enquanto não existir
  *  nenhum super_admin no banco. Depois disso, 403. */
 async function setupSuperAdmin(pool, { nome, email, senha }) {
@@ -245,5 +202,5 @@ async function resetPassword(pool, { token, novaSenha }) {
 module.exports = {
   SESSION_TTL_MS, RESET_TTL_MS, publicUser,
   getUserByEmail, getUserById, validateSession,
-  login, logout, registerOwner, setupSuperAdmin, recoverPassword, resetPassword,
+  login, logout, setupSuperAdmin, recoverPassword, resetPassword,
 };

@@ -171,13 +171,6 @@ function createApp(pool, options = {}) {
     sendJson(res, 201, { usuario: out.user, token: out.token });
   };
 
-  handlers.register = async (req, res) => {
-    const body = await readBody(req);
-    const out = await auth.registerOwner(pool, body);
-    res.setHeader('Set-Cookie', sessionCookie(out.token, { secure: opts.cookieSecure, maxAgeSec: 12 * 3600 }));
-    sendJson(res, 201, { usuario: out.user, restaurante: publicRestaurant(out.restaurant), token: out.token });
-  };
-
   handlers.login = async (req, res) => {
     const body = await readBody(req);
     const out = await auth.login(pool, body);
@@ -1037,7 +1030,6 @@ function buildRoutes(handlers) {
   return [
     ['GET', /^\/api\/health$/, handlers.health],
     ['POST', /^\/api\/auth\/setup-super-admin$/, handlers.setupSuperAdmin],
-    ['POST', /^\/api\/auth\/register$/, handlers.register],
     ['POST', /^\/api\/auth\/login$/, handlers.login],
     ['POST', /^\/api\/auth\/logout$/, handlers.logout],
     ['POST', /^\/api\/auth\/recover$/, handlers.recover],
